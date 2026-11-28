@@ -1,13 +1,29 @@
 # Axhorizon Polymarket Desk
 
+[![Release](https://img.shields.io/github/v/release/Axhorizon/axhorizon-desk)](https://github.com/Axhorizon/axhorizon-desk/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2)](https://discord.gg/GcMbDjgXe7)
+![Windows](https://img.shields.io/badge/platform-Windows-lightgrey)
+
 A desktop tool for Polymarket's 5-minute crypto Up/Down markets (BTC, ETH, SOL, XRP, DOGE, BNB, HYPE):
 build your own models, paper-trade them, backtest them on the markets the desk has recorded, and run them
 Live with your own Polymarket account. The app ships with no trading strategy of its own – only a neutral example
 model. Paper trading and backtests need no account, sign-in or key of any kind.
 
+![Axhorizon Polymarket Desk](docs/desk.jpg)
+
+**[Download the Windows installer](https://github.com/Axhorizon/axhorizon-desk/releases/latest)** – free, open source.
+
+- **Models without code** – side, time window, any number of signals (spot vs price to beat, volatility, Binance move, spread, depth, edge …) and order settings.
+- **Paper first** – every switched-on model trades on its own paper bankroll, side by side.
+- **Backtests on real order books** – the desk records the books and prices it watches; backtests replay them through the same rules the live engine uses.
+- **Live from your own wallet** – official Polymarket SDK, key encrypted on your PC, per-model stakes, daily spend and loss limits, automatic pause when orders get no answer.
+- **Phone link** – follow the desk and switch Live on or off from your phone.
+
 Website: https://axhorizon.se · Community: https://discord.gg/GcMbDjgXe7
 
-> Axhorizon Desk is software, not financial advice. Prediction markets and automated trading carry real risk and you
+> Axhorizon Desk is an independent project, not affiliated with or endorsed by Polymarket.
+> It is software, not financial advice. Prediction markets and automated trading carry real risk and you
 > can lose the money you trade with. Backtests and paper results do not predict live results. Polymarket is not
 > available in every country – follow its terms and the law where you live.
 
