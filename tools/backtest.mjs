@@ -1,0 +1,107 @@
+// Backtest: runs one or more user models over the recorded market tape exactly like the desk trades them –
+// the same evaluate() as live, the same confirmation (signal held for N s with the same side and no higher
+// price), one buy per market, a fill on the recorded book ~0.8 s later (ask levels up to the limit, a share
+// of each level), the official outcomes, and the daily stop / max buys per day.
+// Started by the server as a child process: node tools/backtest.mjs <job.json>. Prints JSON lines:
+// {"progress":…} while running and {"result":…} at the end. Reads one sequential pass of the tape.
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { evaluate, carry, validate } from '../lib/models.mjs';
+import { feePerShare } from '../lib/util.mjs';
+
+const job = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const models = job.models.map(validate);
+const out = x => process.stdout.write(JSON.stringify(x) + '\n');
+const SETTLE = 180, LATENCY = 0.8, MAX_ATTEMPTS = 3;
+
+function snap(r) {
+  const b = r.book ? JSON.parse(r.book) : null;
+  const d = { remaining: r.rem, k: r.k, kSource: r.ksrc, cl: r.cl, sigma: r.sigma, momBps: r.mom_bps, momZ: r.mom_z, pUp: r.p_up, midUp: r.mid_up };
+  if (b) { d.bookUp = { bid: r.bid_up, ask: r.ask_up, asks: b.ua, bids: b.ub }; d.bookDown = { bid: r.bid_dn, ask: r.ask_dn, asks: b.da, bids: b.db }; }
+  return d;
+}
+function fill(rows, i, side, limit, stake, share, minCost) {
+  const t0 = rows[i].t; let j = i;
+  while (j < rows.length - 1 && rows[j].t < t0 + LATENCY) j++;
+  const r = rows[j]; if (!r.book) return null;
+  const asks = JSON.parse(r.book)[side === 'Up' ? 'ua' : 'da'];
+  let cost = 0, shares = 0;
+  for (const [p, size] of asks) {
+    if (p > limit + 1e-9 || cost >= stake - 0.01) break;
+    const unit = p + feePerShare(r.rate, p), take = Math.min(size * share, (stake - cost) / unit);
+    cost += take * unit; shares += take;
+  }
+  return shares > 0 && cost >= minCost ? { cost, shares } : null;
+}
+// One market, one model: the first confirmed signal that fills.
+function runMarket(m, rows, outcome) {
+  const s = { spec: { rate: rows[0].rate ?? 0.07, tick: rows[0].tick ?? 0.01 } };
+  let conf = null, attempts = 0; const chain = {}, last = m.window.to - (m.order.carrySeconds || 0);
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.wait || !r.book || r.rem > m.window.from || r.rem < last) { if (r.rem < last) break; conf = null; delete chain.k; continue; }
+    const d = snap(r); d.btcMove12h = btcMove12h(r.t);
+    d.clAgo = sec => { const want = r.t - sec; let lo = 0, hi = i, best = null; while (lo <= hi) { const k = (lo + hi) >> 1; if (rows[k].t <= want) { best = rows[k]; lo = k + 1; } else hi = k - 1; } return best && want - best.t < 2 ? best.cl : null; };
+    let ev = evaluate(m, d, s.spec);
+    if (m.order.carrySeconds) ev = carry(chain, 'k', ev);
+    if (!ev.go) { conf = null; continue; }
+    const need = m.order.confirmSeconds;
+    if (need && (!conf || conf.side !== ev.side || ev.ask > conf.ask + 1e-9)) { conf = { side: ev.side, ask: ev.ask, limit: ev.limit, t: r.t }; continue; }
+    if (need && r.t - conf.t < need) continue;
+    const limit = conf ? Math.min(ev.limit, conf.limit) : ev.limit;
+    const f = fill(rows, i, ev.side, limit, ev.stake, m.order.fillShare, Math.min(m.order.minSpend, ev.stake * 0.98));
+    attempts++;
+    if (!f) { if (attempts >= MAX_ATTEMPTS) return null; conf = null; continue; }
+    const won = ev.side === outcome;
+    return { t: r.t, rem: r.rem, side: ev.side, ask: ev.ask, avg: f.cost / f.shares, cost: f.cost, shares: f.shares, won, pnl: (won ? f.shares : 0) - f.cost };
+  }
+  return null;
+}
+
+const tape = new DatabaseSync(job.tape, { readOnly: true }), desk = new DatabaseSync(job.db, { readOnly: true });
+const outcomes = new Map(desk.prepare("SELECT slug, outcome FROM markets WHERE kind='5m' AND outcome IN ('Up','Down')").all().map(r => [r.slug, r.outcome]));
+// BTC openings for the 'BTC move last 12 h' signal (same source as live: the official 5-minute openings)
+const btcK = new Map(desk.prepare("SELECT start, price_to_beat k FROM markets WHERE kind='5m' AND asset='btc' AND price_to_beat IS NOT NULL").all().map(r => [r.start, r.k]));
+const kAt = t => { for (let s0 = Math.floor(t / 300) * 300, i = 0; i < 6; i++, s0 -= 300) if (btcK.has(s0)) return btcK.get(s0); return null; };
+const btcMove12h = t => { const a = kAt(t), b = kAt(t - 43200); return a && b ? (a / b - 1) * 100 : null; };
+const HI = Math.max(...models.map(m => m.window.from)) + 15, LO = Math.min(...models.map(m => m.window.to - (m.order.carrySeconds || 0))) - 2;
+const from = job.from || 0, to = job.to || 1e12;
+const cand = Object.fromEntries(models.map(m => [m.id, []])), buf = new Map();
+let markets = 0, rowsN = 0, lastT = 0; const t0 = Date.now();
+function finish(key) {
+  const rows = buf.get(key); buf.delete(key);
+  const [asset, s] = key.split('|'), start = +s, outcome = outcomes.get(`${asset}-updown-5m-${start}`);
+  if (!outcome || rows.length < 10 || start < from || start >= to) return;
+  markets++; rows.sort((a, b) => a.t - b.t);
+  for (const m of models) { const tr = runMarket(m, rows, outcome); if (tr) cand[m.id].push({ asset, start, ...tr }); }
+}
+const span = desk.prepare("SELECT MIN(start) a, MAX(start) b FROM markets WHERE kind='5m'").get();
+for (const r of tape.prepare('SELECT * FROM tape WHERE rem <= ? AND rem >= ?').iterate(HI, LO)) {
+  const key = r.asset + '|' + r.start; let l = buf.get(key); if (!l) buf.set(key, l = []); l.push(r); lastT = r.t;
+  if (++rowsN % 200000 === 0) {
+    for (const k of [...buf.keys()]) if (+k.split('|')[1] + 330 < r.t) finish(k);
+    out({ progress: { at: r.t, markets, seconds: Math.round((Date.now() - t0) / 1000), share: span?.b > span?.a ? Math.min(1, (r.t - span.a) / (span.b - span.a)) : null } });
+  }
+}
+for (const k of [...buf.keys()]) finish(k);
+
+const day = t => new Date(t * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
+const result = { markets, seconds: Math.round((Date.now() - t0) / 1000), models: {} };
+for (const m of models) {
+  const list = cand[m.id].sort((a, b) => a.t - b.t), taken = [], days = {};
+  for (const x of list) {
+    const d = day(x.t), r = (days[d] ||= { n: 0, lost: 0, pnl: 0, skipped: 0 });
+    const done = taken.filter(y => day(y.t) === d);
+    const settled = done.filter(y => y.start + 300 + SETTLE <= x.t).reduce((s, y) => s + y.pnl, 0);
+    if ((m.risk.dailyStopUsd && settled <= -m.risk.dailyStopUsd + 1e-9) || (m.risk.maxBuysPerDay && done.length >= m.risk.maxBuysPerDay)) { r.skipped++; continue; }
+    taken.push(x); r.n++; r.lost += x.won ? 0 : 1; r.pnl += x.pnl;
+  }
+  const n = taken.length, wins = taken.filter(x => x.won).length, cost = taken.reduce((s, x) => s + x.cost, 0), pnl = taken.reduce((s, x) => s + x.pnl, 0);
+  let eq = 0, peak = 0, dd = 0; for (const x of taken) { eq += x.pnl; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); }
+  const dv = Object.values(days);
+  result.models[m.id] = { name: m.name, color: m.color, trades: n, wins, winRate: n ? wins / n : null, cost, pnl, roi: cost ? pnl / cost : null,
+    daysPlus: dv.filter(x => x.pnl > 0).length, daysTraded: dv.filter(x => x.n).length, worstDay: dv.length ? Math.min(...dv.map(x => x.pnl)) : 0, maxDrawdown: dd,
+    days: Object.entries(days).sort().map(([d, x]) => ({ day: d, ...x })),
+    last: taken.slice(-300).reverse().map(x => ({ ...x, cost: +x.cost.toFixed(2), shares: +x.shares.toFixed(2), avg: +x.avg.toFixed(3), pnl: +x.pnl.toFixed(2) })) };
+}
+out({ result });

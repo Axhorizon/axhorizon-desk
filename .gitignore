@@ -1,0 +1,11 @@
+# Local data: recordings, results, your models, your settings and (if remembered) your encrypted key
+data/
+config.json
+*.dpapi
+*.log
+# Installed by npm install / INSTALL-LIVE-SDK.bat
+node_modules/
+.trading-lib/
+# Build output
+dist/
+out/
