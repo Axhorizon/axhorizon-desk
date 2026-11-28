@@ -186,7 +186,8 @@ async function buildDrawer(focus) {
       <div class="rowg"><button class="btn" id="acOut">Sign out</button></div>` : `
       <label>E-mail</label><input id="acEmail" type="email" autocomplete="username" placeholder="you@example.com">
       <label>Password</label><input id="acPass" type="password" autocomplete="current-password">
-      <div class="rowg"><button class="btn" id="acIn">Sign in</button></div>`}
+      <div class="rowg"><button class="btn" id="acIn">Sign in</button></div>
+      <div class="note">No account yet? <a href="https://axhorizon.se/register.php" target="_blank" rel="noopener">Create one at axhorizon.se</a> – then confirm your e-mail and sign in here.</div>`}
       <div class="note" id="acMsg">${esc(ac.message || '')}</div>
     </section>
 
