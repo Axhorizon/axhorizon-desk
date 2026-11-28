@@ -1,7 +1,7 @@
 {
   "name": "axhorizon-desk",
   "productName": "Axhorizon Desk",
-  "version": "1.0.4",
+  "version": "1.0.1",
   "description": "Build, paper-trade and backtest your own Polymarket 5-minute crypto models",
   "private": true,
   "main": "desktop/main.cjs",
