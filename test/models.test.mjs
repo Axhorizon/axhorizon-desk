@@ -119,6 +119,18 @@ ok(threw, 'settings: out-of-range values are refused');
   ok(!carry(ch4, 'k', { ...late, side: 'Down' }).go, 'follow-on: a side flip ends it');
 }
 
+// ---- daily stop follows the Live stake with the same ratio
+{
+  const { FiveMinEngine } = await import('../lib/fivemin.mjs');
+  const ms = validate({ ...m, order: { ...m.order, stake: 7 }, risk: { dailyStopUsd: 20, maxBuysPerDay: 0 } });
+  const fake = { live: { stakeFor: () => 8 } };
+  const stopFor = FiveMinEngine.prototype.stopFor;
+  ok(stopFor.call(fake, ms, 'paper') === 20, 'daily stop: paper uses the model stop as set');
+  ok(stopFor.call(fake, ms, 'live') === 22.86, 'daily stop: Live follows the stake (20 $ at 7 $ → 22.86 $ at 8 $)');
+  ok(stopFor.call({ live: { stakeFor: () => 3.5 } }, ms, 'live') === 10, 'daily stop: a smaller Live stake gives a smaller stop');
+  ok(stopFor.call(fake, { ...ms, risk: { dailyStopUsd: 0 } }, 'live') === 0, 'daily stop: 0 stays off');
+}
+
 try { st.db.close(); } catch {}
 try { rmSync(dir, { recursive: true, force: true }); } catch {}
 console.log(`${pass} passed, ${fail} failed`);

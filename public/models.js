@@ -78,7 +78,7 @@
           <div class="rowg"><label>Take up to % of each level<input id="oFill" type="number" min="1" max="100" step="1" value="${Math.round(m.order.fillShare * 100)}"></label><label>Minimum $<input id="oMin" type="number" min="0" step="1" value="${m.order.minSpend}"></label></div></div>
         <div class="card"><h5>5 · Risk</h5>
           <div class="rowg"><label>Daily stop $ (0 = off)<input id="rStop" type="number" min="0" step="1" value="${m.risk.dailyStopUsd}"></label><label>Max buys a day (0 = off)<input id="rMax" type="number" min="0" step="1" value="${m.risk.maxBuysPerDay}"></label></div>
-          <div class="note">Daily stop: no new buys once today's settled result is at or below minus this amount (Stockholm day). One buy per market and model, always.</div></div>
+          <div class="note">Daily stop: no new buys once today's settled result is at or below minus this amount (Stockholm day). It is set at the model's stake; in Live it follows your Live stake with the same ratio (e.g. 20 $ at a 7 $ stake → 22.86 $ at 8 $). One buy per market and model, always.</div></div>
       </div>`;
   }
 
