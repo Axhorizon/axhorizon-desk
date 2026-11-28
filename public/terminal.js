@@ -46,16 +46,25 @@ function modelStrip() {
   const state = l.paused ? 'PAUSED' : l.armed ? 'LIVE ON' : 'LIVE OFF';
   const liveCoins = (S.assets || []).filter(a => a.mode === 'live').map(a => a.asset.toUpperCase());
   const on = MODELS().filter(m => m.enabled);
+  const liveMode = !!(l.armed || l.paused), LR = S.results?.live?.models || {};
   // Polymarket account balance, always in view (read by the signer every 20 s while it is unlocked)
   const sn = l.snapshot, bal = sn && sn.cash != null
-    ? kv('Wallet cash', usd(sn.cash)) + kv('Positions', usd(sn.position_value || 0))
+    ? `<div class="kv${l.armed || l.paused ? ' big' : ''}"><b>${usd(sn.cash)}</b><span>Wallet cash</span></div>` + kv('Positions', usd(sn.position_value || 0))
     : kv('Wallet cash', '<span class="dim">unlock signer</span>');
   el.innerHTML = `<span class="ls-state">${state}</span>` + bal +
     (l.armed || l.paused ? kv('Live today', `${usd(u.spentToday)} <span class="dim">/ ${usd(lim.maxDailySpend, 0)}</span>`) + kv('Live loss today', usd(u.lossToday), u.lossToday > 0 ? 'neg' : '') + kv('Live coins', liveCoins.join(' ') || 'none') : '') +
-    (on.length ? on.map(m => { const r = R[m.id] || {}, lv = (l.liveProfiles || []).includes(m.id);
-      return `<div class="ms"><i class="sw" style="background:${m.color}"></i><div><b>${esc(m.name)}</b>${lv ? ' <span class="tag live">LIVE</span>' : ''}<div class="msv mono"><b>${usd(r.cash)}</b><span class="dim"> paper</span> · <span class="pl ${cls(r.pnl)}">${sgn(r.pnl)}</span> · <span class="dim">${r.trades || 0} trades</span></div></div></div>`; }).join('')
+    (on.length ? on.map(m => { const r = R[m.id] || {}, lv = (l.liveProfiles || []).includes(m.id), x = LR[m.id] || {};
+      const paperLine = `<b>${usd(r.cash)}</b><span class="dim"> paper</span> · <span class="pl ${cls(r.pnl)}">${sgn(r.pnl)}</span> · <span class="dim">${r.trades || 0} trades</span>`;
+      const small = `<div class="msp mono">${usd(r.cash)} paper · ${sgn(r.pnl)} · ${r.trades || 0} trades</div>`;
+      // Live on: the live result is the big figure, paper shrinks to a small grey line underneath
+      const body = !liveMode ? `<div class="msv mono">${paperLine}</div>`
+        : lv ? `<div class="msv mono"><b class="${cls(x.pnl)}">${sgn(x.pnl ?? 0)}</b><span class="dim"> live</span> · <span class="dim">${x.trades || 0} trades</span></div>` + small
+        : small;
+      return `<div class="ms${liveMode && !lv ? ' paperonly' : ''}"><i class="sw" style="background:${m.color}"></i><div><b>${esc(m.name)}</b>${lv ? ' <span class="tag live">LIVE</span>' : ''}${body}</div></div>`; }).join('')
       : '<span class="dim">No model switched on – open Models &amp; backtest to build one.</span>') +
-    `<span class="ls-note">${l.paused ? esc(l.paused.reason) : ''}</span>` + kv('All models P&amp;L (paper)', sgn(S.results?.all?.pnl ?? 0), cls(S.results?.all?.pnl)) +
+    `<span class="ls-note">${l.paused ? esc(l.paused.reason) : ''}</span>` +
+    (liveMode ? kv('Live P&amp;L, all live trades', sgn(S.results?.live?.all?.pnl ?? 0), cls(S.results?.live?.all?.pnl)) + `<div class="kv small"><b class="${cls(S.results?.all?.pnl)}">${sgn(S.results?.all?.pnl ?? 0)}</b><span>Paper P&amp;L</span></div>`
+      : kv('All models P&amp;L (paper)', sgn(S.results?.all?.pnl ?? 0), cls(S.results?.all?.pnl))) +
     `<button class="btn live" id="liveBtn">${l.paused ? 'Check &amp; lift pause…' : 'Live…'}</button><button class="btn" id="stripModels">Models &amp; backtest…</button>`;
 }
 
@@ -197,9 +206,11 @@ async function buildDrawer(focus) {
       ${ac.keyExpires ? `<div class="kvg"><span>Strategy key valid until</span><span>${esc(new Date(ac.keyExpires * 1000).toISOString().slice(0, 10))}</span></div>` : `
       <label>Strategy key</label><input id="acKey" type="text" autocomplete="off" spellcheck="false" placeholder="AXH-XXXXX-XXXXX-XXXXX-XXXXX">
       <div class="rowg"><button class="btn" id="acUnlock">Unlock</button></div>`}
+      ${ac.remembered ? '<div class="kvg"><span>Remembered on this PC</span><span>yes – signs in by itself at start</span></div>' : ''}
       <div class="rowg"><button class="btn" id="acOut">Sign out</button></div>` : `
       <label>E-mail</label><input id="acEmail" type="email" autocomplete="username" placeholder="you@example.com">
       <label>Password</label><input id="acPass" type="password" autocomplete="current-password">
+      <label class="chk"><input type="checkbox" id="acRemember" checked> Keep me signed in on this PC (the password is never saved)</label>
       <div class="rowg"><button class="btn" id="acIn">Sign in</button></div>
       <div class="note">No account yet? <a href="https://axhorizon.se/register.php" target="_blank" rel="noopener">Create one at axhorizon.se</a> – then confirm your e-mail and sign in here.</div>`}
       <div class="note" id="acMsg">${esc(ac.message || '')}</div>
@@ -248,7 +259,7 @@ async function buildDrawer(focus) {
   if (D('phStop')) D('phStop').onclick = () => phoneAct('stop', 'Phone link switched off');
   if (D('phRenew')) D('phRenew').onclick = () => confirm('Make a new secret? Links you already opened on a phone stop working.') && phoneAct('renew', 'New secret – copy the new link');
   if (D('phCopy')) D('phCopy').onclick = async () => { try { await navigator.clipboard.writeText(D('phLink').value); toast('Link copied'); } catch { D('phLink').select(); toast('Select the link and copy it'); } };
-  if (D('acIn')) D('acIn').onclick = async () => { const r = await post('/api/account/signin', { email: D('acEmail').value, password: D('acPass').value }); D('acPass').value = ''; if (r.error) { toast(r.error); D('acMsg').textContent = r.error; } else { await loadState(); buildDrawer(); } };
+  if (D('acIn')) D('acIn').onclick = async () => { const r = await post('/api/account/signin', { email: D('acEmail').value, password: D('acPass').value, remember: D('acRemember').checked }); D('acPass').value = ''; if (r.error) { toast(r.error); D('acMsg').textContent = r.error; } else { await loadState(); buildDrawer(); } };
   if (D('acUnlock')) D('acUnlock').onclick = async () => { const r = await post('/api/account/unlock', { key: D('acKey').value }); if (r.error) { toast(r.error); D('acMsg').textContent = r.error; } else { D('acKey').value = ''; await loadState(); buildDrawer(); } };
   if (D('acOut')) D('acOut').onclick = async () => { await post('/api/account/signout', {}); await loadState(); buildDrawer(); };
   for (const b of document.querySelectorAll('[data-bal]')) b.onclick = async () => {

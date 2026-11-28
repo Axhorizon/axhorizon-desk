@@ -92,6 +92,9 @@ axhorizon.se). A strategy key issued by Axhorizon, valid for a set time, unlocks
 it is entered once and checked by axhorizon.se. The models then run like your own models (paper and Live). They are
 kept in memory only – never written to `models.json` or anywhere else on the PC, never shown as rules, never
 backtested here – read again every 15 minutes, and removed at sign-out, restart, or when the key expires.
+*Keep me signed in on this PC* (on by default) saves the session token from axhorizon.se – never the password –
+encrypted for your Windows user (DPAPI) in `data/account.dpapi`; at the next start the Desk signs in by itself and
+loads the models again. The session lasts 30 days; *Sign out* deletes the file.
 The Desk talks to `https://axhorizon.se/api` only for this sign-in:
 `POST /v1/session {email, password}`, `POST /v1/unlock {key}` and `GET /v1/models` (Bearer token).
 It never sends your trades, wallet or Polymarket key to Axhorizon.

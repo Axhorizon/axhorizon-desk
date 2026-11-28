@@ -20,6 +20,7 @@ import { now, errText } from './lib/util.mjs';
 import { DEFAULTS } from './lib/defaults.mjs';
 import { startPhone } from './lib/phone.mjs';
 import { Tunnel } from './lib/tunnel.mjs';
+import { saveSecret, loadSecret, dropSecret } from './lib/secret.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // Where config.json and data/ live: the user's own folder when the Desk is installed (AXH_HOME, set by the
@@ -181,10 +182,13 @@ const bt = {
 //   POST {ACCOUNT_SERVER}/v1/unlock  {key}       + Bearer token -> {ok, keyExpires}
 //   GET  {ACCOUNT_SERVER}/v1/models              + Bearer token -> {models: [model, ...], keyExpires}
 // The account service is always axhorizon.se – users never set an address.
-const ACCOUNT_SERVER = 'https://axhorizon.se/api';
+const ACCOUNT_SERVER = process.env.AXH_ACCOUNT_TEST_SERVER || 'https://axhorizon.se/api'; // the variable is only for the local test site
+// "Keep me signed in": the session token from axhorizon.se (never the password) is saved encrypted for this Windows
+// user in data/account.dpapi and used again at the next start. It lasts as long as the site's session (30 days).
+const ACCOUNT_FILE = join(HOME, 'data', 'account.dpapi');
 const account = {
-  email: null, token: null, status: 'signed-out', message: null, timer: null, keyExpires: null,
-  view() { return { email: this.email, status: this.status, message: this.message, server: true, models: (models.remote || []).length, keyExpires: this.keyExpires }; },
+  email: null, token: null, status: 'signed-out', message: null, timer: null, keyExpires: null, remembered: false,
+  view() { return { email: this.email, status: this.status, message: this.message, server: true, models: (models.remote || []).length, keyExpires: this.keyExpires, remembered: this.remembered }; },
   async call(path, opts = {}) {
     const r = await fetch(ACCOUNT_SERVER + path, { ...opts, headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}), ...(opts.headers || {}) }, signal: AbortSignal.timeout(15000) });
     const j = await r.json().catch(() => ({}));
@@ -206,7 +210,7 @@ const account = {
     this.message = this.describe(models.remote.length);
     statCache.at = 0; return models.remote.length;
   },
-  async signIn(email, password) {
+  async signIn(email, password, remember = true) {
     email = String(email || '').trim().slice(0, 160); password = String(password || '');
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter the e-mail address of your Axhorizon account');
     if (!password) throw new Error('Enter your password (the same as on axhorizon.se)');
@@ -214,7 +218,22 @@ const account = {
     this.token = j.token; this.email = email; this.status = 'signed-in';
     const n = await this.loadModels();
     log('info', 'system', null, `Signed in to Axhorizon as ${email}` + (n ? `: ${n} model(s) loaded (kept in memory only).` : '.'));
-    clearInterval(this.timer); this.timer = setInterval(() => this.loadModels().catch(e => log('warn', 'system', null, 'Axhorizon models not refreshed: ' + errText(e))), 900000);
+    this.refresh();
+    if (remember) {
+      try { await saveSecret(ACCOUNT_FILE, { email, token: j.token, expires: j.expires || null }); this.remembered = true; log('info', 'system', null, 'Axhorizon sign-in remembered on this PC (encrypted for your Windows user) – the Desk signs in by itself at the next start.'); }
+      catch (e) { this.remembered = false; log('warn', 'system', null, 'The sign-in could not be remembered: ' + errText(e)); }
+    } else { dropSecret(ACCOUNT_FILE); this.remembered = false; }
+  },
+  refresh() { clearInterval(this.timer); this.timer = setInterval(() => this.loadModels().catch(e => log('warn', 'system', null, 'Axhorizon models not refreshed: ' + errText(e))), 900000); },
+  // At start: sign in again with the remembered session, if there is one.
+  async restore() {
+    let s; try { s = await loadSecret(ACCOUNT_FILE); } catch (e) { log('warn', 'system', null, 'Remembered Axhorizon sign-in could not be read – sign in again: ' + errText(e)); dropSecret(ACCOUNT_FILE); return; }
+    if (!s?.token) return;
+    if (s.expires && s.expires < now()) { dropSecret(ACCOUNT_FILE); this.message = 'The remembered sign-in has expired – sign in again.'; return; }
+    Object.assign(this, { token: s.token, email: s.email, status: 'signed-in', remembered: true });
+    try { const n = await this.loadModels(); log('info', 'system', null, `Signed in to Axhorizon as ${s.email} (remembered)` + (n ? `: ${n} model(s) loaded.` : '.')); }
+    catch (e) { if (!this.token) return; this.message = 'axhorizon.se did not answer – the Desk tries again every 15 min.'; log('warn', 'system', null, 'Axhorizon models not loaded yet: ' + errText(e)); }
+    if (this.token) this.refresh();
   },
   async unlock(key) {
     key = String(key || '').trim();
@@ -226,6 +245,7 @@ const account = {
   },
   signOut(message = null) {
     clearInterval(this.timer); this.email = null; this.token = null; this.status = 'signed-out'; this.message = message; this.keyExpires = null;
+    dropSecret(ACCOUNT_FILE); this.remembered = false;
     models.setRemote([]); statCache.at = 0; log('info', 'system', null, 'Signed out of Axhorizon – Axhorizon models removed.');
   },
 };
@@ -315,7 +335,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && p === '/api/backtest/stop') { bt.stop(); return send(res, 200, { ok: true }); }
     // ---- Axhorizon account (sign-in + strategy key)
-    if (req.method === 'POST' && p === '/api/account/signin') { const b = await body(req); await account.signIn(b.email, b.password); return send(res, 200, { ok: true, account: account.view() }); }
+    if (req.method === 'POST' && p === '/api/account/signin') { const b = await body(req); await account.signIn(b.email, b.password, b.remember !== false); return send(res, 200, { ok: true, account: account.view() }); }
     if (req.method === 'POST' && p === '/api/account/unlock') { const b = await body(req); await account.unlock(b.key); return send(res, 200, { ok: true, account: account.view() }); }
     if (req.method === 'POST' && p === '/api/account/signout') { account.signOut(); return send(res, 200, { ok: true, account: account.view() }); }
     // ---- coins, rounds, balances
@@ -351,3 +371,4 @@ const server = createServer(async (req, res) => {
   } catch (e) { send(res, 400, { error: errText(e) }); }
 });
 server.listen(fileCfg.port, '127.0.0.1', () => console.log(`Axhorizon Polymarket Desk on http://localhost:${fileCfg.port}`));
+account.restore().catch(e => log('warn', 'system', null, 'Remembered sign-in: ' + errText(e)));
