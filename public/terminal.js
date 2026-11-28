@@ -44,7 +44,11 @@ function modelStrip() {
   const state = l.paused ? 'PAUSED' : l.armed ? 'LIVE ON' : 'LIVE OFF';
   const liveCoins = (S.assets || []).filter(a => a.mode === 'live').map(a => a.asset.toUpperCase());
   const on = MODELS().filter(m => m.enabled);
-  el.innerHTML = `<span class="ls-state">${state}</span>` +
+  // Polymarket account balance, always in view (read by the signer every 20 s while it is unlocked)
+  const sn = l.snapshot, bal = sn && sn.cash != null
+    ? kv('Wallet cash', usd(sn.cash)) + kv('Positions', usd(sn.position_value || 0))
+    : kv('Wallet cash', '<span class="dim">unlock signer</span>');
+  el.innerHTML = `<span class="ls-state">${state}</span>` + bal +
     (l.armed || l.paused ? kv('Live today', `${usd(u.spentToday)} <span class="dim">/ ${usd(lim.maxDailySpend, 0)}</span>`) + kv('Live loss today', usd(u.lossToday), u.lossToday > 0 ? 'neg' : '') + kv('Live coins', liveCoins.join(' ') || 'none') : '') +
     (on.length ? on.map(m => { const r = R[m.id] || {}, lv = (l.liveProfiles || []).includes(m.id);
       return `<div class="ms"><i class="sw" style="background:${m.color}"></i><div><b>${esc(m.name)}</b>${lv ? ' <span class="tag live">LIVE</span>' : ''}<div class="msv mono"><b>${usd(r.cash)}</b><span class="dim"> paper</span> · <span class="pl ${cls(r.pnl)}">${sgn(r.pnl)}</span> · <span class="dim">${r.trades || 0} trades</span></div></div></div>`; }).join('')
