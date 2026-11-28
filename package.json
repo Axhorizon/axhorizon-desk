@@ -8,9 +8,68 @@
   "scripts": {
     "start": "electron .",
     "engine": "node server.mjs",
-    "test": "node test/models.test.mjs"
+    "test": "node test/models.test.mjs",
+    "dist": "electron-builder --win nsis --x64"
   },
   "devDependencies": {
-    "electron": "33.2.1"
+    "electron": "^33.2.1",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "Axhorizon",
+  "homepage": "https://axhorizon.se",
+  "license": "GPL-3.0-only",
+  "build": {
+    "appId": "se.axhorizon.desk",
+    "productName": "Axhorizon Desk",
+    "copyright": "Axhorizon",
+    "asar": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "desktop"
+    },
+    "files": [
+      "desktop/**",
+      "lib/**",
+      "public/**",
+      "tools/**",
+      "server.mjs",
+      "live_worker.py",
+      "live-sdk.lock.txt",
+      "package.json",
+      ".trading-lib/**",
+      "!**/__pycache__/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build-extra/runtime",
+        "to": "runtime"
+      },
+      {
+        "from": "build-extra/python",
+        "to": "python"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Axhorizon Desk",
+      "license": "LICENSE",
+      "artifactName": "Axhorizon-Desk-Setup-${version}.exe",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

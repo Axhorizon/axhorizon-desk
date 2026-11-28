@@ -8,7 +8,15 @@ const fs = require('node:fs');
 const http = require('node:http');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 8810;
+// Installed (packaged): the engine runs on the Node.js and the signer on the Python that ship with the Desk, and
+// settings, recordings and results go to the user's own folder (%APPDATA%\Axhorizon Desk). From source: system
+// Node/Python and the app folder.
+const PACKED = app.isPackaged;
+const HOME = PACKED ? app.getPath('userData') : ROOT;
+const NODE = PACKED ? path.join(process.resourcesPath, 'runtime', 'node.exe') : 'node';
+const PYTHON = PACKED ? path.join(process.resourcesPath, 'python', 'python.exe') : null;
+// The port comes from the user's settings (Settings → Local port), 8810 by default.
+const PORT = (() => { try { return JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')).port || 8810; } catch { return 8810; } })();
 const URL = `http://127.0.0.1:${PORT}/`;
 const ICON = path.join(__dirname, 'icon.png');
 
@@ -27,11 +35,12 @@ function ping() {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function startEngine() {
-  const logFile = fs.createWriteStream(path.join(ROOT, 'data', 'engine.log'), { flags: 'a' });
-  engine = spawn('node', [path.join(ROOT, 'server.mjs')], { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const logFile = fs.createWriteStream(path.join(HOME, 'data', 'engine.log'), { flags: 'a' });
+  const env = { ...process.env, AXH_HOME: HOME, ...(PYTHON ? { AXH_PYTHON: PYTHON } : {}) };
+  engine = spawn(NODE, [path.join(ROOT, 'server.mjs')], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   engine.stdout.pipe(logFile); engine.stderr.pipe(logFile);
   engine.on('error', err => {
-    dialog.showErrorBox('Axhorizon Polymarket Desk', `Could not start the engine.\n\nNode.js 24 or later must be installed and on PATH.\n\n${err.message}`);
+    dialog.showErrorBox('Axhorizon Polymarket Desk', `Could not start the engine.\n\n${PACKED ? 'Reinstall Axhorizon Desk.' : 'Node.js 24 or later must be installed and on PATH.'}\n\n${err.message}`);
     quitting = true; app.quit();
   });
   engine.on('exit', code => {
@@ -45,7 +54,7 @@ function startEngine() {
 
 async function ensureEngine() {
   if (await ping()) return true;              // already running (e.g. started separately)
-  fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
+  fs.mkdirSync(path.join(HOME, 'data'), { recursive: true });
   startEngine();
   for (let i = 0; i < 60; i++) { await wait(500); if (await ping()) return true; }
   return false;

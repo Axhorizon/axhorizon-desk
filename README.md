@@ -11,11 +11,26 @@ Website: https://axhorizon.se · Community: https://discord.gg/GcMbDjgXe7
 > can lose the money you trade with. Backtests and paper results do not predict live results. Polymarket is not
 > available in every country – follow its terms and the law where you live.
 
-## Start
+## Install
+
+Download `Axhorizon-Desk-Setup-<version>.exe` from [Releases](https://github.com/Axhorizon/axhorizon-desk/releases) and run it.
+Everything the Desk needs ships with it (its own Node.js and, for Live, Python with the official Polymarket SDK).
+Settings, recordings and results are kept in `%APPDATA%\Axhorizon Desk`. The installer is not code-signed yet, so
+Windows may show "Windows protected your PC" the first time: choose *More info → Run anyway*.
+
+On first start nothing is recorded yet: start the recording under ⚙ Settings → *Recording & backtests* and let it run
+for a while before you backtest. Paper trading works at once.
+
+## Run from source
 
 `START-DESK.bat` (or `npm start`) opens the app; the engine runs at http://127.0.0.1:8810 (Settings → Local port).
-Node.js 24+ must be installed. Closing the window keeps it running in the tray. For Live, run `INSTALL-LIVE-SDK.bat`
-once (Python 3.12; installs the official Polymarket SDK into `.trading-lib`, pinned in `live-sdk.lock.txt`).
+Needs Node.js 24+ (`npm install` first). For Live, run `INSTALL-LIVE-SDK.bat` once (Python 3.12; installs the official
+Polymarket SDK into `.trading-lib`, pinned in `live-sdk.lock.txt`). From source, settings and data stay in the app folder.
+
+## Build the installer
+
+`npm run dist` (electron-builder, NSIS). Before building, put a Node.js 24 `node.exe` in `build-extra/runtime/`, the
+Python 3.12 embeddable package (amd64) in `build-extra/python/`, and install the SDK into `.trading-lib` as above.
 
 ## Models (◧ Models & backtest)
 

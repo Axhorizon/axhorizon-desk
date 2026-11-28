@@ -9,6 +9,7 @@
 * The worker never deploys wallets, sets approvals, transfers or redeems funds.
 """
 from pathlib import Path
+import os
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / '.trading-lib'))
 import json, logging, re, time
@@ -24,7 +25,7 @@ class PostError(Exception):
     """Failed while/after sending: the order state is unknown."""
 
 
-KEY_FILE = Path(__file__).resolve().parent / 'data' / 'live-key.dpapi'
+KEY_FILE = Path(os.environ.get('AXH_HOME') or Path(__file__).resolve().parent) / 'data' / 'live-key.dpapi'
 MIN_TICK = Decimal('0.0001')  # finest tick Polymarket supports (SDK MIN_SUPPORTED_TICK_SIZE)
 
 

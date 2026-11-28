@@ -20,6 +20,9 @@ import { now, errText } from './lib/util.mjs';
 import { DEFAULTS } from './lib/defaults.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
+// Where config.json and data/ live: the user's own folder when the Desk is installed (AXH_HOME, set by the
+// desktop shell), the app folder when it runs from source.
+const HOME = process.env.AXH_HOME || ROOT;
 const BOOT = Date.now();
 const merge = (a, b) => {
   if (Array.isArray(a) || typeof a !== 'object' || a === null) return b === undefined ? a : b;
@@ -27,13 +30,13 @@ const merge = (a, b) => {
   for (const k of Object.keys(b || {})) o[k] = k in a ? merge(a[k], b[k]) : b[k];
   return o;
 };
-const cfgPath = join(ROOT, 'config.json');
+const cfgPath = join(HOME, 'config.json');
 if (!existsSync(cfgPath)) writeFileSync(cfgPath, JSON.stringify(DEFAULTS, null, 2));
 const fileCfg = merge(DEFAULTS, JSON.parse(readFileSync(cfgPath, 'utf8')));
-const abs = p => isAbsolute(p) ? p : join(ROOT, p);
-mkdirSync(join(ROOT, 'data'), { recursive: true });
+const abs = p => isAbsolute(p) ? p : join(HOME, p);
+mkdirSync(join(HOME, 'data'), { recursive: true });
 
-const store = new Store(join(ROOT, 'data', 'desk.sqlite'));
+const store = new Store(join(HOME, 'data', 'desk.sqlite'));
 let round = store.currentRound();
 if (!round) round = store.newRound('Round 1', fileCfg.startingBalance, {});
 const cfg5 = structuredClone(fileCfg.fiveMin);
@@ -43,11 +46,11 @@ function log(level, bot, asset, message, data) {
   const e = store.event(level, bot, asset, message, data);
   for (const fn of listeners) fn(e);
 }
-const models = new ModelBook(join(ROOT, 'data', 'models.json'), { log });
+const models = new ModelBook(join(HOME, 'data', 'models.json'), { log });
 const chainlink = new ChainlinkFeed(), binance = new BinanceFeed(), clob = new RedundantBooks();
 for (const f of [chainlink, binance, clob]) f.on('log', m => log('warn', 'system', null, m));
 const getRound = () => round;
-const live = new LiveBroker({ root: ROOT, store, log, models });
+const live = new LiveBroker({ root: ROOT, home: HOME, store, log, models });
 // Market recording: started and stopped by the user (Settings → Recording & backtests); records every coin on
 // Watch, Paper or LIVE (coins on Off are not recorded). On at start if it was on when the app closed.
 let tape = null;
@@ -145,7 +148,7 @@ const bt = {
     if (this.proc) throw new Error('A backtest is already running');
     const tapeFile = abs(fileCfg.backtestTape), db = abs(fileCfg.backtestDb);
     if (!existsSync(tapeFile)) throw new Error('No recording in that file yet – start the recording under ⚙ Settings → Recording & backtests');
-    const jobFile = join(ROOT, 'data', 'backtest-job.json');
+    const jobFile = join(HOME, 'data', 'backtest-job.json');
     writeFileSync(jobFile, JSON.stringify({ models: list, tape: tapeFile, db, from, to }));
     Object.assign(this, { status: 'running', progress: null, result: null, error: null, started: now(), ids: list.map(m => m.id) });
     const p = spawn(process.execPath, [join(ROOT, 'tools', 'backtest.mjs'), jobFile], { cwd: ROOT, windowsHide: true });
