@@ -37,6 +37,8 @@ function topBar() {
 }
 const chip = (name, val, st) => `<span class="chip ${st}" title="${esc(name)}"><i class="dot"></i>${esc(name)} <span class="mono">${esc(val)}</span></span>`;
 
+const phoneStatusText = ph => !ph ? '–' : ph.status === 'on' ? 'On' : ph.status === 'starting' ? 'Starting… (a few seconds)' : ph.status === 'error' ? 'Stopped' : 'Off';
+
 function modelStrip() {
   const R = S.results?.models || {}, kv = (k, v, c = '') => `<div class="kv"><b class="${c}">${v}</b><span>${k}</span></div>`;
   const l = S.live || {}, u = l.usage || {}, lim = l.limits || {}, el = $('modelstrip');
@@ -181,6 +183,14 @@ async function buildDrawer(focus) {
       <div class="rowg"><button class="btn primary" id="recSave">Save</button><button class="btn" id="recUse">Backtest the file I record to</button></div>
     </section>
 
+    <section id="sec-phone"><h4>Phone link</h4>
+      <div class="note">Follow the Desk from your phone, anywhere: wallet cash, today's live trades, and Live on/off. The Desk opens a secure Cloudflare link to a small page on this PC; the link carries a secret, so only someone with the link can use it. Keys, limits and stakes stay on this PC. The link works while the Desk runs and the phone link is on; it changes every time you create it.</div>
+      <div class="kvg"><span>Status</span><span id="phStatus">${esc(phoneStatusText(S.phone))}</span></div>
+      ${S.phone?.link ? `<label>Your link (open it on the phone and bookmark it)</label><div class="rowg"><input id="phLink" readonly value="${esc(S.phone.link)}"><button class="btn" id="phCopy">Copy</button></div>` : ''}
+      <div class="rowg">${S.phone?.status === 'on' || S.phone?.status === 'starting' ? '<button class="btn" id="phStop">Switch phone link off</button>' : '<button class="btn primary" id="phStart">Create phone link</button>'}<button class="btn" id="phRenew" title="Old links stop working">New secret</button></div>
+      <div class="note" id="phErr">${esc(S.phone?.error || '')}</div>
+    </section>
+
     <section><h4>Axhorizon account</h4>
       <div class="note">Sign in with your Axhorizon account – the same e-mail and password as on axhorizon.se. A strategy key from Axhorizon unlocks Axhorizon's models; they run like your own models and are never saved on this PC.</div>
       ${ac.email ? `<div class="kvg"><span>Signed in as</span><span class="ok">${esc(ac.email)}</span></div>
@@ -232,6 +242,12 @@ async function buildDrawer(focus) {
     if (r.ok) toast('Live limits saved');
   };
   D('dRefresh').onclick = () => liveAct('refresh');
+  const phoneAct = async (a, msg) => { const r = await post('/api/phone/' + a, {}); if (r.error) return toast(r.error); if (msg) toast(msg); await loadState(); buildDrawer();
+    if (a === 'start') for (let i = 0; i < 30; i++) { await new Promise(z => setTimeout(z, 1500)); await loadState(); if (S.phone?.status !== 'starting') { buildDrawer(); break; } } };
+  if (D('phStart')) D('phStart').onclick = () => phoneAct('start');
+  if (D('phStop')) D('phStop').onclick = () => phoneAct('stop', 'Phone link switched off');
+  if (D('phRenew')) D('phRenew').onclick = () => confirm('Make a new secret? Links you already opened on a phone stop working.') && phoneAct('renew', 'New secret – copy the new link');
+  if (D('phCopy')) D('phCopy').onclick = async () => { try { await navigator.clipboard.writeText(D('phLink').value); toast('Link copied'); } catch { D('phLink').select(); toast('Select the link and copy it'); } };
   if (D('acIn')) D('acIn').onclick = async () => { const r = await post('/api/account/signin', { email: D('acEmail').value, password: D('acPass').value }); D('acPass').value = ''; if (r.error) { toast(r.error); D('acMsg').textContent = r.error; } else { await loadState(); buildDrawer(); } };
   if (D('acUnlock')) D('acUnlock').onclick = async () => { const r = await post('/api/account/unlock', { key: D('acKey').value }); if (r.error) { toast(r.error); D('acMsg').textContent = r.error; } else { D('acKey').value = ''; await loadState(); buildDrawer(); } };
   if (D('acOut')) D('acOut').onclick = async () => { await post('/api/account/signout', {}); await loadState(); buildDrawer(); };

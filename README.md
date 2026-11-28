@@ -72,6 +72,12 @@ restart, a pause after 3 orders in a row without an answer – lifted automatica
 Polymarket confirms none of them filled; a found fill keeps the pause until it is checked by hand.
 The stake must cover Polymarket's minimum of 5 shares at the model's max price.
 
+## Phone link
+
+⚙ Settings → *Phone link* → **Create phone link** starts a Cloudflare quick tunnel (cloudflared ships with the
+installer; no Cloudflare account needed) to a small page on this PC: wallet cash, today's live trades and Live on/off.
+The link carries a secret token; **New secret** makes old links stop working. The page itself listens on 127.0.0.1 only.
+
 ## Settings
 
 Every setting is in ⚙ Settings → *All settings* (saved to `config.json`): start balance, volatility window and

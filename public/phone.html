@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<title>Axhorizon Desk · Phone</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --dim:#8b949e; --green:#3fb950; --red:#f85149; --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 -apple-system,Segoe UI,Roboto,sans-serif; padding:16px 16px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size:15px; font-weight:600; color:var(--dim); margin:0 0 12px; letter-spacing:.04em; text-transform:uppercase; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
+  .big { font-size:30px; font-weight:800; letter-spacing:.02em; }
+  .on { color:var(--green); } .off { color:var(--dim); } .paused { color:var(--amber); }
+  .sub { color:var(--dim); font-size:14px; margin-top:4px; }
+  .reason { background:#2d2210; border:1px solid #5a4316; color:#f0c674; border-radius:10px; padding:10px 12px; font-size:14px; margin-top:12px; }
+  button { width:100%; border:0; border-radius:12px; padding:18px; font-size:18px; font-weight:700; margin-top:10px; cursor:pointer; }
+  .go { background:var(--green); color:#04130a; } .stop { background:var(--red); color:#fff; }
+  .go.confirm { background:#fff; color:#04130a; } button:disabled { opacity:.45; }
+  .row { display:flex; justify-content:space-between; gap:8px; padding:7px 0; border-top:1px solid var(--line); font-size:15px; }
+  .row:first-child { border-top:0; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .chip { border:1px solid var(--line); border-radius:999px; padding:3px 10px; font-size:13px; color:var(--dim); text-transform:uppercase; }
+  .chip.l { border-color:var(--green); color:var(--green); }
+  .err { color:var(--red); font-size:14px; min-height:20px; margin-top:8px; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+</style>
+</head>
+<body>
+<h1>Axhorizon Polymarket Desk</h1>
+<div class="card">
+  <div id="status" class="big off">…</div>
+  <div id="what" class="sub"></div>
+  <div id="reason" class="reason" hidden></div>
+  <div id="coins" class="chips"></div>
+  <button id="start" class="go" hidden>Start Live</button>
+  <button id="stop" class="stop" hidden>Stop Live</button>
+  <div id="err" class="err"></div>
+</div>
+<div class="card">
+  <div class="row"><span>Wallet cash</span><b id="cash">–</b></div>
+  <div class="row"><span>Live trades today</span><b id="count">–</b></div>
+  <div class="row"><span>Result today</span><b id="pnl">–</b></div>
+</div>
+<div class="card" id="recentCard" hidden><div id="recent"></div></div>
+<script>
+const KEY = 'deskPhoneToken';
+let token = location.hash.slice(1);
+try { if (token) localStorage.setItem(KEY, token); else token = localStorage.getItem(KEY) || ''; } catch {}
+if (location.hash) history.replaceState(null, '', location.pathname);
+const $ = id => document.getElementById(id), usd = n => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
+let S = null, confirmUntil = 0;
+
+async function api(path, body) {
+  const r = await fetch('/m/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Desk-Token': token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
+  return j;
+}
+function render() {
+  if (!S) return;
+  const st = $('status'), names = S.strategies.map(s => `${s.name} ($${s.stake.toFixed(2)})`).join(' + ') || 'no model ticked for Live';
+  const liveCoins = S.coins.filter(c => c.live).length;
+  if (S.paused) { st.textContent = 'PAUSED'; st.className = 'big paused'; }
+  else if (S.armed) { st.textContent = 'LIVE ON'; st.className = 'big on'; }
+  else { st.textContent = 'LIVE OFF'; st.className = 'big off'; }
+  $('what').textContent = S.armed ? `${names} live on ${liveCoins} coins · rest paper` : `Starts: ${names} on all coins · rest paper`;
+  $('reason').hidden = !S.paused;
+  if (S.paused) $('reason').textContent = S.paused.reason.replace(/\s*–\s*check on Polymarket\s*$/i, '') + '. Check the order on Polymarket before starting again.';
+  $('coins').innerHTML = S.coins.map(c => `<span class="chip ${c.live ? 'l' : ''}">${c.asset}</span>`).join('');
+  const confirming = Date.now() < confirmUntil;
+  $('start').hidden = S.armed; $('stop').hidden = !S.armed;
+  $('start').className = 'go' + (confirming ? ' confirm' : '');
+  $('start').textContent = confirming ? 'Tap again to confirm' : S.paused ? 'Lift pause & start Live' : 'Start Live';
+  $('start').disabled = !S.unlocked || !S.strategies.length;
+  if (!S.unlocked) $('err').textContent = 'Signer is locked – unlock it on the PC first.';
+  $('cash').textContent = S.cash == null ? '–' : usd(S.cash);
+  $('count').textContent = `${S.today.trades} (${S.today.wins} won, ${S.today.losses} lost${S.today.open ? `, ${S.today.open} open` : ''})`;
+  $('pnl').textContent = (S.today.pnl > 0 ? '+' : '') + usd(S.today.pnl); $('pnl').className = S.today.pnl > 0 ? 'pos' : S.today.pnl < 0 ? 'neg' : '';
+  $('recentCard').hidden = !S.recent.length;
+  $('recent').innerHTML = S.recent.map(t => {
+    const time = new Date(t.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const res = t.pnl == null ? '<span>open</span>' : `<b class="${t.pnl >= 0 ? 'pos' : 'neg'}">${t.pnl >= 0 ? '+' : ''}${usd(t.pnl)}</b>`;
+    return `<div class="row"><span>${time} · ${t.name} · ${t.asset.toUpperCase()} ${t.side}</span>${res}</div>`;
+  }).join('');
+}
+async function load() {
+  if (!token) { $('status').textContent = 'No link'; $('err').textContent = 'Open the bookmark link that has the key at the end.'; return; }
+  try { S = await api('state'); if (S.unlocked) $('err').textContent = ''; render(); }
+  catch (e) { $('err').textContent = e.message === 'Failed to fetch' ? 'Desk not reachable – is the Desk running on the PC with the phone link on?' : e.message; }
+}
+$('start').onclick = async () => {
+  if (Date.now() >= confirmUntil) { confirmUntil = Date.now() + 4000; render(); setTimeout(render, 4100); return; }
+  confirmUntil = 0; $('start').disabled = true; $('err').textContent = '';
+  try { S = await api('start', { liftPause: !!S.paused }); } catch (e) { $('err').textContent = e.message; }
+  render();
+};
+$('stop').onclick = async () => {
+  $('stop').disabled = true; $('err').textContent = '';
+  try { S = await api('stop', {}); } catch (e) { $('err').textContent = e.message; }
+  $('stop').disabled = false; render();
+};
+load(); setInterval(load, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+</script>
+</body>
+</html>

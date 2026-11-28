@@ -18,6 +18,8 @@ import * as pm from './lib/polymarket.mjs';
 import { stats, equity } from './lib/analysis.mjs';
 import { now, errText } from './lib/util.mjs';
 import { DEFAULTS } from './lib/defaults.mjs';
+import { startPhone } from './lib/phone.mjs';
+import { Tunnel } from './lib/tunnel.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // Where config.json and data/ live: the user's own folder when the Desk is installed (AXH_HOME, set by the
@@ -80,6 +82,11 @@ function stopLive(why) {
   for (const a of ASSETS) if (five.st[a].mode === 'live') five.setMode(a, 'paper');
   log('warn', 'system', null, `${why}: all Live coins are back on Paper.`);
 }
+// Phone link (Settings → Phone link): a token-protected page on this PC and, on request, a Cloudflare link to it.
+const phone = startPhone({ root: ROOT, home: HOME, port: fileCfg.phonePort || 8812, live, five, assets: ASSETS, store, models, log, stopLive });
+const tunnel = new Tunnel({ port: phone.port, log });
+const phoneView = () => { const t = tunnel.view(); return { ...t, link: t.url ? `${t.url}/m#${phone.token()}` : null }; };
+for (const sig of ['exit', 'SIGINT', 'SIGTERM']) process.on(sig, () => { try { tunnel.stop(); } catch {} if (sig !== 'exit') process.exit(0); });
 // After an automatic restart (every unanswered order confirmed NOT filled) the coins that were in Live go back to Live.
 live.onAutoResume = coins => { const list = coins.filter(a => ASSETS.includes(a)); for (const a of (list.length ? list : ASSETS)) five.setMode(a, 'live'); };
 log('info', 'system', null, `Desk started. Round "${round.name}". Models switched on: ${models.enabled().map(m => m.name).join(', ') || 'none'}.`);
@@ -136,7 +143,7 @@ function state() {
   return {
     t: now(), boot: BOOT, ui: uiVersion(), round: { id: round.id, name: round.name, started: round.started_at, startingBalance: round.starting_balance },
     feeds: { chainlink: chainlink.info(), binance: binance.info(), clob: clob.info(), books: { error: five.booksErr, polls: five.bookPolls }, engine: lag },
-    assets: five.view(), results: results(), models: modelList(), account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(),
+    assets: five.view(), results: results(), models: modelList(), account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(), phone: phoneView(),
   };
 }
 
@@ -288,6 +295,10 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { ok: true, restart });
     }
     // ---- recording
+    // ---- phone link
+    if (req.method === 'POST' && p === '/api/phone/start') { tunnel.start(); return send(res, 200, { ok: true, phone: phoneView() }); }
+    if (req.method === 'POST' && p === '/api/phone/stop') { tunnel.stop(); return send(res, 200, { ok: true, phone: phoneView() }); }
+    if (req.method === 'POST' && p === '/api/phone/renew') { phone.renew(); return send(res, 200, { ok: true, phone: phoneView() }); }
     if (req.method === 'POST' && p === '/api/recording') { const b = await body(req); if (b.on) recorder.start(); else recorder.stop(); return send(res, 200, { ok: true, recording: recorder.view() }); }
     // ---- models
     if (req.method === 'GET' && p === '/api/models') return send(res, 200, { models: models.list, member: (models.remote || []).map(m => ({ id: m.id, name: m.name, color: m.color, enabled: m.enabled, locked: true })), signals: SIGNALS, sides: SIDES, ops: OPS, blank: blankModel(models.list.length + 1) });

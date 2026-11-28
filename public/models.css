@@ -90,7 +90,7 @@ details.cat div { margin: 4px 0; line-height: 1.4; }
 .dt.sets input[type=number], .dt.sets input[type=text] { width: 160px; }
 .dt tr.grp td, .rt tr.grp td { padding-top: 12px; font: 600 10.5px var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
 .wl.islive { background: #1a1408; }
-.mode.live { color: var(--live); border-color: #4a3d1a; }
+.mode.live { color: #111; background: var(--live); border-color: var(--live); font-weight: 700; }
 
 /* banners sit at the bottom of each view */
 .pane.watch .axbanner.bottom { margin-top: auto; }
