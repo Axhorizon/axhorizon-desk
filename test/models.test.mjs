@@ -27,6 +27,13 @@ const bk = (bid, ask, bids = [[bid, 600]], asks = [[ask, 600]]) => ({ bid, ask, 
 const d = { remaining: 200, k: 100, cl: 100.2, sigma: 1e-4, pUp: 0.9, midUp: 0.86, momBps: 3, momZ: 1, bookUp: bk(0.86, 0.87), bookDown: bk(0.12, 0.14, [[0.12, 400]]) };
 let e = evaluate(m, d, { rate: 0.07, tick: 0.01 });
 ok(e.go && e.side === 'Up' && Math.abs(e.limit - 0.90) < 1e-9 && e.stake === 6, 'buys the spot side, limit ask + 3 c');
+{ // the limit is sent exactly on the tick grid (0.94, never 0.9400000000000001 – Polymarket refuses that)
+  const lm = validate({ ...m, conditions: [], order: { ...m.order, extraCents: 2, maxPrice: 0.99 } }); const offGrid = [];
+  for (let c = 30; c <= 98; c++) { const ask = c / 100, x = evaluate(lm, { ...d, bookUp: bk(ask - 0.01, ask) }, { rate: 0.07, tick: 0.01 }); const want = Math.min(0.99, (c + 2) / 100).toFixed(2); if (!x.go || String(x.limit) !== String(+want)) offGrid.push(ask + '→' + x.limit); }
+  ok(!offGrid.length, 'every limit from ask 0.30 to 0.98 is written exactly on the 0.01 grid ' + offGrid.join(' '));
+  const fine = evaluate(lm, { ...d, bookUp: bk(0.93, 0.931) }, { rate: 0.07, tick: 0.001 });
+  ok(fine.go && String(fine.limit) === String(Math.round(fine.limit * 1000) / 1000) && String(fine.limit).length <= 5, 'with a 0.001 tick the limit is written exactly too (' + fine.limit + ')');
+}
 ok(Math.abs(e.values.spotSigma - 1.414) < 0.01 && Math.abs(e.values.price - (0.87 + 0.07 * 0.87 * 0.13)) < 1e-9 && Math.abs(e.values.buyerShare - 60) < 1e-9, 'signal values: σ distance, price incl. fee, buyer share');
 ok(/Waiting for 4:10/.test(evaluate(m, { ...d, remaining: 260 }).wait) && /Window closed/.test(evaluate(m, { ...d, remaining: 140 }).wait), 'window is respected');
 ok(/Spot vs price to beat/.test(evaluate(m, { ...d, cl: 100.05 }).wait), '0.35σ fails the σ rule');

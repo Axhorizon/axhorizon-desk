@@ -25,6 +25,26 @@ class PostError(Exception):
     """Failed while/after sending: the order state is unknown."""
 
 
+def _clean(msg):
+    """Polymarket's text without prices, so an Axhorizon model's limit never shows in the event log."""
+    return re.sub(r'\d+\.\d+', '…', str(msg or '')).strip()[:160]
+
+
+def post_failure(e):
+    """What an exception from post_order means. Polymarket answered with a refusal (HTTP 4xx or its rate limit):
+    the order was not placed, so nothing was bought – an ordinary miss with Polymarket's reason. Anything else (a
+    timeout, a lost connection, a server error) leaves open whether the order filled, so it stays a PostError."""
+    kind = type(e).__name__
+    names = {c.__name__ for c in type(e).__mro__}
+    status = getattr(e, 'status', None)
+    if 'RateLimitError' in names:
+        return SafeError('Polymarket rate limit – the order was refused, nothing was bought')
+    if 'RequestRejectedError' in names and isinstance(status, int) and 400 <= status < 500 and status != 408:
+        code = getattr(e, 'code', None)
+        return SafeError(f'Polymarket refused the order ({status}{", " + str(code) if code else ""}: {_clean(e)}) - nothing was bought')
+    return PostError(f'No response after the order was sent ({kind}) – check on Polymarket')
+
+
 KEY_FILE = Path(os.environ.get('AXH_HOME') or Path(__file__).resolve().parent) / 'data' / 'live-key.dpapi'
 MIN_TICK = Decimal('0.0001')  # finest tick Polymarket supports (SDK MIN_SUPPORTED_TICK_SIZE)
 
@@ -196,7 +216,8 @@ class Worker:
             raise SafeError('Account is in close-only mode')
         if not c['approved']:
             raise SafeError('Trading approvals missing – complete them on Polymarket')
-        stake = Decimal(str(a['stake'])); limit = Decimal(str(a['limit'])); rate = Decimal(str(a['rate']))
+        # The limit rounded to 4 decimals: a float like 0.9400000000000001 is off Polymarket's price grid.
+        stake = Decimal(str(a['stake'])); limit = Decimal(str(round(float(a['limit']), 4))); rate = Decimal(str(a['rate']))
         if not (0 < stake <= 1000 and 0 < limit < 1 and 0 <= rate <= Decimal('0.2')):
             raise SafeError('Invalid order')
         cash = Decimal(self.secure.get_balance_allowance(asset_type='COLLATERAL').balance) / 1_000_000
@@ -230,8 +251,8 @@ class Worker:
         self.posting = True
         try:
             res = self.secure.post_order(signed)
-        except Exception:
-            raise PostError('No response after the order was sent – check on Polymarket') from None
+        except Exception as e:
+            raise post_failure(e) from None
         if not res.ok:
             return {'accepted': False, 'code': str(res.code)}
         return {'accepted': True, 'order_id': str(res.order_id), 'status': str(res.status),
@@ -268,11 +289,12 @@ def main():
                 out = {'id': req.get('id'), 'ok': False, 'stage': 'pre', 'error': str(e)}
             except PostError as e:
                 out = {'id': req.get('id'), 'ok': False, 'stage': 'post', 'error': str(e)}
-            except Exception:
+            except Exception as e:
                 stage = 'post' if getattr(w, 'posting', False) else 'pre'
+                kind = type(e).__name__
                 out = {'id': req.get('id'), 'ok': False, 'stage': stage,
-                       'error': 'Request failed before anything was sent. Check the connection, account and key.' if stage == 'pre'
-                                else 'Request failed. Check the connection, account and key.'}
+                       'error': f'Request failed before anything was sent ({kind}). Check the connection, account and key.' if stage == 'pre'
+                                else f'Request failed ({kind}). Check the connection, account and key.'}
             finally:
                 req.clear(); line = None
             print(json.dumps(out, allow_nan=False), flush=True)
