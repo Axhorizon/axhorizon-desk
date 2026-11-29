@@ -1,5 +1,5 @@
 // Tests for the user-model rules (lib/models.mjs) and the backtest on a tiny synthetic recording.
-import { validate, evaluate, signalValues, blankModel, ModelBook, carry } from '../lib/models.mjs';
+import { validate, evaluate, signalValues, blankModel, ModelBook, carry, cond, term, frameSource, publicWait, lookback, condText } from '../lib/models.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -129,6 +129,98 @@ ok(threw, 'settings: out-of-range values are refused');
   ok(stopFor.call(fake, ms, 'live') === 22.86, 'daily stop: Live follows the stake (20 $ at 7 $ → 22.86 $ at 8 $)');
   ok(stopFor.call({ live: { stakeFor: () => 3.5 } }, ms, 'live') === 10, 'daily stop: a smaller Live stake gives a smaller stop');
   ok(stopFor.call(fake, { ...ms, risk: { dailyStopUsd: 0 } }, 'live') === 0, 'daily stop: 0 stays off');
+}
+
+// ---- free conditions: look-backs, math, other coins, NOT, hold, any-of groups
+{
+  // a round of frames for BTC: spot climbs 1 bp a second from 100.00, the price to beat is 100
+  const bkf = (bid, ask) => ({ bid, ask, bids: [[bid, 600]], asks: [[ask, 600]] });
+  const mkFrames = (base, slope) => Array.from({ length: 121 }, (_, i) => ({ t: 1000 + i, remaining: 260 - i, k: 100, cl: base * (1 + slope * i / 1e4), sigma: 1e-4, pUp: 0.8, midUp: 0.8,
+    bin: base * (1 + (slope * i + 2) / 1e4), bookUp: bkf(0.79, 0.8), bookDown: bkf(0.19, 0.2), prevK: 99.9 }));
+  const F = mkFrames(100, 1), E = mkFrames(100, -1);
+  const now = F[100], src = frameSource(F, now, coin => coin === 'eth' ? frameSource(E, E[100]) : null);
+  const base = { ...blankModel(1), side: 'spot', window: { from: 250, to: 100 }, conditions: [], order: { ...blankModel(1).order, maxPrice: 0.95 } };
+  const run = (conds, extra = {}, mem = null, at = now) => evaluate(validate({ ...base, conditions: conds, ...extra }), at, { rate: 0.07 }, at === now ? src : frameSource(F, at, src.peer), mem);
+  ok(validate({ ...base, conditions: [{ signal: 'price', op: '<=', value: 0.9 }] }).conditions[0].a.signal === 'price', 'old one-line conditions load in the new form');
+  // spotBps now = 100 bps (spot 1 % above), 30 s ago = 70, change over 30 s = 30, low over 60 s = 40, high = 100, avg = 70
+  ok(run([cond('spotBps', '>=', 99.9)]).go, 'now: spot vs price to beat in bps');
+  ok(run([cond('spotBps', '>=', 69.9, { a: term('spotBps', { fn: 'ago', secs: 30 }) }), cond('spotBps', '<=', 70.1, { a: term('spotBps', { fn: 'ago', secs: 30 }) })]).go, 'N s ago reads the frame from then');
+  ok(run([cond('spotBps', '>=', 29.9, { a: term('spotBps', { fn: 'change', secs: 30 }) })]).go && !run([cond('spotBps', '>=', 31, { a: term('spotBps', { fn: 'change', secs: 30 }) })]).go, 'change over N s');
+  const lo = run([cond('spotBps', '>=', 39.9, { a: term('spotBps', { fn: 'min', secs: 60 }) }), cond('spotBps', '<=', 40.1, { a: term('spotBps', { fn: 'min', secs: 60 }) })]);
+  const hi = run([cond('spotBps', '>=', 99.9, { a: term('spotBps', { fn: 'max', secs: 60 }) })]);
+  const av = run([cond('spotBps', '>=', 69.9, { a: term('spotBps', { fn: 'avg', secs: 60 }) }), cond('spotBps', '<=', 70.1, { a: term('spotBps', { fn: 'avg', secs: 60 }) })]);
+  ok(lo.go && hi.go && av.go, 'lowest, highest and average over N s');
+  ok(/no data yet/.test(run([cond('spotBps', '>=', 0, { a: term('spotBps', { fn: 'ago', secs: 200 }) })]).wait), 'a look-back before the round has no data yet');
+  // math and comparison with another term (+ offset): spotBps − spreadCents = 100 − 1 = 99; Binance vs PTB = 102 ≥ spotBps + 1.9
+  ok(run([cond('spotBps', '>=', 98.9, { math: '-', b: term('spreadCents') })]).go && !run([cond('spotBps', '>=', 99.1, { math: '-', b: term('spreadCents') })]).go, 'math between two signals');
+  ok(run([cond('binanceBps', '>=', 1.9, { vs: term('spotBps') })]).go && !run([cond('binanceBps', '>=', 2.1, { vs: term('spotBps') })]).go, 'compare with another signal plus an offset');
+  ok(run([cond('spotBps', '>=', 1.4, { math: '/', b: term('spotBps', { fn: 'ago', secs: 30 }) })]).go && !run([cond('spotBps', '>=', 1.5, { math: '/', b: term('spotBps', { fn: 'ago', secs: 30 }) })]).go, 'ratio of two terms');
+  // other coin: ETH falls 1 bp a second – for our Up side ETH's spot is −100 bps
+  ok(run([cond('spotBps', '<=', -99.9, { a: term('spotBps', { coin: 'eth' }) })]).go, 'another coin, measured for our side');
+  ok(/no data yet/.test(run([cond('spotBps', '<=', 0, { a: term('spotBps', { coin: 'sol' }) })]).wait), 'a coin without data waits');
+  ok(run([cond('spotBps', '>=', 99.9, { a: term('spotBps', { coin: 'eth' }), abs: true })]).go, 'absolute value');
+  ok(run([cond('spotBps', '<', 0, { not: true })]).go && !run([cond('spotBps', '>', 0, { not: true })]).go, 'NOT turns a condition around');
+  // hold: needs 3 s of holding, measured by the model's own memory
+  const mem = {}, hm = validate({ ...base, conditions: [cond('spotBps', '>=', 50, { hold: 3 })] });
+  const ev = (f, mm = mem, md = hm) => evaluate(md, f, { rate: 0.07 }, frameSource(F, f, src.peer), mm);
+  const h0 = ev(F[100]), h1 = ev(F[101]), h3 = ev(F[103]);
+  ok(!h0.go && /holding, 3 s to go/.test(h0.wait) && !h1.go && h3.go, 'a condition can have its own hold time');
+  const m2 = {}; ev(F[95], m2); const gap = ev(F[100], m2);
+  ok(!gap.go && /holding, 3 s to go/.test(gap.wait), 'hold timers restart after a gap of more than 2 s');
+  const m3 = {}; ev(F[96], m3); ev(F[97], m3); const edited = ev(F[99], m3, validate({ ...hm }));
+  ok(!edited.go, 'hold timers restart when the model is edited');
+  const m4 = {}; ev(F[96], m4); ev({ ...F[97], midUp: 0.5, cl: 100, k: 100 }, m4); const after = ev(F[99], m4);
+  ok(!after.go, 'hold timers restart after a tick without a side');
+  // any-of groups: main conditions AND at least one per group
+  const g1 = run([cond('spotBps', '>=', 0)], { anyOf: [[cond('spreadCents', '>=', 5), cond('marketProb', '>=', 0.7)]] });
+  const g2 = run([cond('spotBps', '>=', 0)], { anyOf: [[cond('spreadCents', '>=', 5), cond('marketProb', '>=', 0.9)]] });
+  ok(g1.go && !g2.go && /Any of group 1/.test(g2.wait), 'any-of groups: one condition in the group is enough');
+  ok(g1.checks.length === 4 && g1.checks[1].group && g1.checks[3].sub, 'checks list conditions and groups for the rule panel');
+  ok(condText(validate({ ...base, conditions: [cond('spotBps', '>=', 1, { a: term('spotBps', { coin: 'eth', fn: 'change', secs: 30 }), not: true, hold: 2 })] }).conditions[0]) === 'NOT ETH Spot vs price to beat (bps) · change 30 s ≥ 1 · held 2 s', 'conditions read as text');
+  ok(lookback(validate({ ...base, conditions: [cond('spotBps', '>=', 1, { a: term('spotBps', { fn: 'max', secs: 120 }), hold: 5 })] })) === 120, 'look-back length for the backtest');
+  // new signals
+  const v2 = signalValues({ ...now, t: Date.UTC(2026, 10, 30, 13, 30) / 1000 }, 'Up', 0.07);
+  ok(Math.abs(v2.binanceGap - 2 / 1.01) < 0.05 && Math.abs(v2.lastRoundMove - 10.01) < 0.05 && v2.hourUtc === 13.5 && v2.weekday === 1 && Math.abs(v2.askSum - 1) < 1e-9 && Math.abs(v2.bookPressure - 100 * 474 / (474 + 480)) < 0.01, 'new signals: Binance gap, last round, hour, weekday, both asks, book pressure');
+  ok(Math.abs(v2.modelVsMarket) < 1e-9 && v2.otherAsk === 0.2 && Math.abs(v2.bidDepthUsd - 474) < 1e-9 && Math.abs(v2.bestAskUsd - 480) < 1e-9, 'new signals: model vs market, other ask, bid depth, size at best ask');
+  ok(validate({ ...base, conditions: [], anyOf: [[], [cond('price', '<=', 1)]] }).anyOf.length === 1, 'empty groups are dropped');
+  let thrown = false; try { validate({ ...base, conditions: [cond('price', '<=', 1, { a: term('price', { coin: 'moon' }) })] }); } catch { thrown = true; }
+  ok(thrown, 'an unknown coin is refused');
+  thrown = false; try { validate({ ...base, conditions: [cond('price', '<=', 1, { a: term('price', { fn: 'max', secs: 900 }) })] }); } catch { thrown = true; }
+  ok(thrown, 'look-backs are limited to the round (300 s)');
+  ok(validate({ ...base, conditions: [{ signal: 'price', op: '<=', value: 0.9, not: true, hold: 2 }] }).conditions[0].not === true, 'one-line conditions keep NOT and hold');
+  thrown = false; try { validate({ ...base, conditions: [{ a: term('price'), op: '<=', value: null }] }); } catch { thrown = true; }
+  ok(thrown, 'an empty number is refused, not saved as 0');
+  thrown = false; try { validate({ ...base, conditions: Array.from({ length: 5 }, () => cond('spotBps', '>=', 0, { a: term('spotBps', { fn: 'max', secs: 300 }) })) }); } catch { thrown = true; }
+  ok(thrown && validate({ ...base, conditions: Array.from({ length: 4 }, () => cond('spotBps', '>=', 0, { a: term('spotBps', { fn: 'max', secs: 300 }) })) }).conditions.length === 4, 'lowest / highest / average terms are capped at 1200 s per model');
+  // locked models show no rule text
+  ok(publicWait('Waiting for 3:30 left', 'before') === 'Waiting for a signal' && publicWait('Window closed', 'after') === 'Waiting for a signal' && publicWait('Spot vs price to beat (σ) ≥ 2.5 – now 1.20 σ') === 'Waiting for a signal'
+    && publicWait('Confirming Up signal (3 s)') === 'Confirming signal' && publicWait('Daily stop: −23.00 $ today (limit −22.86 $)') === 'Daily stop reached'
+    && publicWait('Ask 0.95 above max 0.93') === 'Waiting for a signal' && publicWait('Bought this round') === 'Bought this round', 'locked models: waits never show rules or numbers');
+}
+
+// ---- backtest with look-backs and another coin: buy BTC Up only when ETH also rose over the last 20 s
+{
+  const tp2 = join(dir, 'tape2.sqlite'), db2 = join(dir, 'desk2.sqlite');
+  const T2 = new DatabaseSync(tp2);
+  T2.exec('CREATE TABLE tape(t REAL, asset TEXT, start INTEGER, rem REAL, k REAL, ksrc TEXT, cl REAL, cl_age REAL, bin REAL, mom_bps REAL, mom_z REAL, sigma REAL, p_up REAL, mid_up REAL, bid_up REAL, ask_up REAL, bid_dn REAL, ask_dn REAL, rate REAL, tick REAL, book TEXT, wait TEXT)');
+  const ins2 = T2.prepare('INSERT INTO tape VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  // round 1: ETH climbs (BTC buys), round 2: ETH falls (BTC skips)
+  for (const [start, ethSlope] of [[2000100, 1], [2000400, -1]]) for (let rem = 260; rem >= 170; rem -= 0.5) {
+    const t = start + 300 - rem, i = 260 - rem;
+    ins2.run(t, 'btc', start, rem, 100, 'official', 100.2, 1, null, 3, 1, 1e-4, 0.9, 0.86, 0.86, 0.87, 0.12, 0.14, 0.07, 0.01, B, null);
+    ins2.run(t, 'eth', start, rem, 100, 'official', 100 * (1 + ethSlope * i / 1e4), 1, null, 0, 0, 1e-4, 0.5, 0.5, 0.49, 0.51, 0.49, 0.51, 0.07, 0.01, B, null);
+  }
+  const D2 = new DatabaseSync(db2);
+  D2.exec("CREATE TABLE markets(slug TEXT PRIMARY KEY, asset TEXT, kind TEXT, start REAL, expiry REAL, condition TEXT, price_to_beat REAL, final_price REAL, own_opening REAL, outcome TEXT, resolved_at REAL)");
+  for (const [st0, o] of [[2000100, 'Up'], [2000400, 'Up']]) for (const a of ['btc', 'eth']) D2.prepare("INSERT INTO markets(slug, asset, kind, start, expiry, outcome) VALUES (?,?,?,?,?,?)").run(`${a}-updown-5m-${st0}`, a, '5m', st0, st0 + 300, o);
+  T2.close(); D2.close();
+  const mx = validate({ ...blankModel(1), name: 'Cross', side: 'spot', window: { from: 215, to: 170 }, conditions: [cond('spotBps', '>=', 5, { a: term('spotBps', { coin: 'eth', fn: 'change', secs: 20 }) })],
+    order: { stake: 6, extraCents: 3, maxPrice: 0.98, fillShare: 0.25, minSpend: 5, confirmSeconds: 1 } });
+  writeFileSync(join(dir, 'job2.json'), JSON.stringify({ models: [mx], tape: tp2, db: db2 }));
+  const l2 = execFileSync(process.execPath, [join(ROOT, 'tools', 'backtest.mjs'), join(dir, 'job2.json')], { encoding: 'utf8' }).trim().split('\n');
+  const r2b = JSON.parse(l2[l2.length - 1]).result.models[mx.id];
+  const btcB = r2b.last.filter(x => x.asset === 'btc');
+  ok(btcB.length === 1 && btcB[0].start === 2000100 && btcB[0].rem <= 215 && btcB[0].rem >= 213, "backtest: reads another coin's change over 20 s inside the round");
 }
 
 try { st.db.close(); } catch {}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chart – Axhorizon Polymarket Desk</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="icon" href="brand/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="terminal.css">
+<style>
+  /* One chart window: a coin row, the round's figures, the legend and the chart. Same colours and lines as the desk. */
+  html, body { background: #0d1117; }
+  body.cw { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  *, *::before, *::after { border-radius: 0 !important; }
+  .cwtop { display: flex; align-items: stretch; height: 40px; border-bottom: 1px solid var(--line); }
+  .cwcoins { display: flex; }
+  .cwcoins button, .cwrange button { background: none; border: 0; border-right: 1px solid var(--line); color: var(--dim); font: 600 12px var(--sans); width: 62px; cursor: pointer; }
+  .cwcoins button:hover, .cwrange button:hover { color: var(--text); background: #121821; }
+  .cwcoins button.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--info); }
+  .cwcoins button .ar { font-size: 9px; margin-left: 4px; } .ar.up { color: var(--up); } .ar.dn { color: var(--down); }
+  .cwrange { display: flex; margin-left: auto; border-left: 1px solid var(--line); }
+  .cwrange button { width: 64px; font-weight: 500; }
+  .cwrange button.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--info); }
+  .cwfig { display: flex; align-items: center; gap: 0; height: 52px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .cwfig > div { padding: 0 18px; border-right: 1px solid var(--line); height: 100%; display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
+  .cwfig .l { font: 400 11px var(--sans); color: var(--dim); }
+  .cwfig b { font-size: 17px; font-weight: 600; }
+  .cwfig .coin b { font-family: var(--sans); font-size: 18px; width: 64px; display: inline-block; }
+  .cwfig .w1 b { display: inline-block; width: 120px; } .cwfig .w2 b { display: inline-block; width: 92px; } .cwfig .w3 b { display: inline-block; width: 64px; }
+  .legendrow { border-bottom: 1px solid var(--line); }
+  .cwchart { flex: 1; min-height: 0; position: relative; }
+  .cwchart canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .pos { color: var(--up); } .neg { color: var(--down); }
+</style>
+</head>
+<body class="cw">
+<div class="cwtop"><div class="cwcoins" id="coins"></div>
+  <div class="cwrange" id="range"><button data-r="round" class="on">Round</button><button data-r="900">15 min</button><button data-r="1800">30 min</button></div></div>
+<div class="cwfig" id="fig"></div>
+<div class="legendrow" id="legend"><i class="lg tw"></i>TWAP 60 s (settles) <i class="lg sp"></i>Chainlink spot <i class="lg ptb"></i>Price to beat <i class="lg up"></i>Market Up % <i class="lg mdl"></i>Desk model Up %</div>
+<div class="cwchart"><canvas id="chart"></canvas><div class="tip mono" id="tip"></div></div>
+<script src="chartdraw.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id), { px, sgn, cls, hhmm } = AXChart;
+  const COINS = ['btc', 'eth', 'sol', 'xrp', 'doge', 'bnb', 'hype'];
+  const q = new URLSearchParams(location.search);
+  let coin = COINS.includes(q.get('asset')) ? q.get('asset') : 'btc', range = 'round', CH = null, S = null, hover = null;
+  const mmss = s => s == null ? '–' : `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
+  const get = async u => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw new Error(u); return r.json(); };
+  const mcol = id => (S?.models || []).find(m => m.id === id)?.color || '#94a3b8';
+
+  function coins() {
+    $('coins').innerHTML = COINS.map((c, i) => { const a = (S?.assets || []).find(x => x.asset === c), pr = a ? (a.tw ?? a.cl) : null, d = a?.k && pr ? pr / a.k - 1 : null;
+      return `<button data-c="${c}" class="${c === coin ? 'on' : ''}" title="${c.toUpperCase()} (key ${i + 1})">${c.toUpperCase()}<span class="ar ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '▲' : d < 0 ? '▼' : ''}</span></button>`; }).join('');
+  }
+  function fig() {
+    const a = (S?.assets || []).find(x => x.asset === coin), d = CH;
+    const last = d?.price?.[d.price.length - 1]?.[1], bps = d?.k && last ? (last / d.k - 1) * 1e4 : null;
+    document.title = `${coin.toUpperCase()} · Chart – Axhorizon Polymarket Desk`;
+    $('fig').innerHTML = `<div class="coin"><span class="l">Coin</span><b>${coin.toUpperCase()}</b></div>
+      <div class="w1"><span class="l">Now (TWAP)</span><b>${px(last)}</b></div>
+      <div class="w1"><span class="l">Price to beat</span><b>${px(d?.k)}</b></div>
+      <div class="w2"><span class="l">vs price to beat</span><b class="${cls(bps)}">${bps == null ? '–' : sgn(bps, 1) + ' bps'}</b></div>
+      <div class="w3"><span class="l">Left</span><b>${mmss(a?.remaining)}</b></div>
+      <div class="w2"><span class="l">Up / Down ask</span><b>${a?.askUp == null ? '–' : a.askUp.toFixed(2)} / ${a?.askDown == null ? '–' : a.askDown.toFixed(2)}</b></div>
+      <div class="w2"><span class="l">Round</span><b>${d?.start ? hhmm(d.start).slice(0, 5) + '–' + hhmm(d.expiry).slice(0, 5) : '–'}</b></div>`;
+  }
+  const draw = () => AXChart.draw($('chart'), CH, hover, $('tip'), mcol);
+  async function loadChart() { try { CH = await get(`/api/chart?asset=${coin}&range=${range}`); } catch {} fig(); draw(); }
+  async function loadState() { try { S = await get('/api/state'); } catch {} coins(); fig(); }
+  const pick = c => { coin = c; CH = null; coins(); loadChart(); };
+  $('coins').onclick = e => { const b = e.target.closest('button'); if (b) pick(b.dataset.c); };
+  $('range').onclick = e => { const b = e.target.closest('button'); if (!b) return; range = b.dataset.r; for (const x of $('range').children) x.classList.toggle('on', x === b); loadChart(); };
+  addEventListener('keydown', e => { const n = +e.key; if (n >= 1 && n <= COINS.length) pick(COINS[n - 1]); });
+  $('chart').addEventListener('mousemove', e => { hover = e.offsetX; draw(); });
+  $('chart').addEventListener('mouseleave', () => { hover = null; draw(); });
+  addEventListener('resize', draw);
+  loadState(); loadChart();
+  setInterval(loadChart, 1000); setInterval(loadState, 2000);
+})();
+</script>
+</body>
+</html>

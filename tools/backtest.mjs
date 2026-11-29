@@ -1,12 +1,12 @@
 // Backtest: runs one or more user models over the recorded market tape exactly like the desk trades them –
-// the same evaluate() as live, the same confirmation (signal held for N s with the same side and no higher
+// the same evaluate() as live (with the same look-backs inside the round and the same other-coin data), the same confirmation (signal held for N s with the same side and no higher
 // price), one buy per market, a fill on the recorded book ~0.8 s later (ask levels up to the limit, a share
 // of each level), the official outcomes, and the daily stop / max buys per day.
 // Started by the server as a child process: node tools/backtest.mjs <job.json>. Prints JSON lines:
 // {"progress":…} while running and {"result":…} at the end. Reads one sequential pass of the tape.
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { evaluate, carry, validate } from '../lib/models.mjs';
+import { evaluate, carry, validate, frameSource, lookback } from '../lib/models.mjs';
 import { feePerShare } from '../lib/util.mjs';
 
 const job = JSON.parse(readFileSync(process.argv[2], 'utf8'));
@@ -14,35 +14,35 @@ const models = job.models.map(validate);
 const out = x => process.stdout.write(JSON.stringify(x) + '\n');
 const SETTLE = 180, LATENCY = 0.8, MAX_ATTEMPTS = 3;
 
-function snap(r) {
-  const b = r.book ? JSON.parse(r.book) : null;
-  const d = { remaining: r.rem, k: r.k, kSource: r.ksrc, cl: r.cl, sigma: r.sigma, momBps: r.mom_bps, momZ: r.mom_z, pUp: r.p_up, midUp: r.mid_up };
-  if (b) { d.bookUp = { bid: r.bid_up, ask: r.ask_up, asks: b.ua, bids: b.ub }; d.bookDown = { bid: r.bid_dn, ask: r.ask_dn, asks: b.da, bids: b.db }; }
-  return d;
+// A recorded row as an engine frame; the order book is parsed only when something reads it.
+class Frame {
+  constructor(r) { Object.assign(this, { t: r.t, remaining: r.rem, k: r.k, kSource: r.ksrc, cl: r.cl, bin: r.bin, sigma: r.sigma, momBps: r.mom_bps, momZ: r.mom_z, pUp: r.p_up, midUp: r.mid_up }); this._r = r; }
+  get _b() { if (this.__b === undefined) this.__b = this._r.book ? JSON.parse(this._r.book) : null; return this.__b; }
+  get bookUp() { const b = this._b, r = this._r; return b ? (this.__u ||= { bid: r.bid_up, ask: r.ask_up, asks: b.ua, bids: b.ub }) : null; }
+  get bookDown() { const b = this._b, r = this._r; return b ? (this.__d ||= { bid: r.bid_dn, ask: r.ask_dn, asks: b.da, bids: b.db }) : null; }
 }
+const snap = r => new Frame(r);
 function fill(rows, i, side, limit, stake, share, minCost) {
   const t0 = rows[i].t; let j = i;
   while (j < rows.length - 1 && rows[j].t < t0 + LATENCY) j++;
-  const r = rows[j]; if (!r.book) return null;
-  const asks = JSON.parse(r.book)[side === 'Up' ? 'ua' : 'da'];
+  const r = rows[j], asks = (side === 'Up' ? r.bookUp : r.bookDown)?.asks; if (!asks) return null;
   let cost = 0, shares = 0;
   for (const [p, size] of asks) {
     if (p > limit + 1e-9 || cost >= stake - 0.01) break;
-    const unit = p + feePerShare(r.rate, p), take = Math.min(size * share, (stake - cost) / unit);
+    const unit = p + feePerShare(r.rate ?? 0.07, p), take = Math.min(size * share, (stake - cost) / unit);
     cost += take * unit; shares += take;
   }
   return shares > 0 && cost >= minCost ? { cost, shares } : null;
 }
 // One market, one model: the first confirmed signal that fills.
-function runMarket(m, rows, outcome) {
-  const s = { spec: { rate: rows[0].rate ?? 0.07, tick: rows[0].tick ?? 0.01 } };
-  let conf = null, attempts = 0; const chain = {}, last = m.window.to - (m.order.carrySeconds || 0);
+function runMarket(m, mk, outcome, peers) {
+  const rows = mk.frames, s = { spec: { rate: mk.rate, tick: mk.tick, lite: true } };
+  let conf = null, attempts = 0; const chain = {}, mem = {}, last = m.window.to - (m.order.carrySeconds || 0);
   for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    if (r.wait || !r.book || r.rem > m.window.from || r.rem < last) { if (r.rem < last) break; conf = null; delete chain.k; continue; }
-    const d = snap(r); d.btcMove12h = btcMove12h(r.t);
-    d.clAgo = sec => { const want = r.t - sec; let lo = 0, hi = i, best = null; while (lo <= hi) { const k = (lo + hi) >> 1; if (rows[k].t <= want) { best = rows[k]; lo = k + 1; } else hi = k - 1; } return best && want - best.t < 2 ? best.cl : null; };
-    let ev = evaluate(m, d, s.spec);
+    const r = rows[i], d = r;
+    if (r.remaining > m.window.from || r.remaining < last) { if (r.remaining < last) break; conf = null; delete chain.k; continue; }
+    const src = frameSource(rows, d, coin => { const p = peers[coin]; if (!p) return null; const j = p.idx(d.t); return j >= 0 && d.t - p.frames[j].t <= 2 ? frameSource(p.frames, p.frames[j]) : null; });
+    let ev = evaluate(m, d, s.spec, src, mem);
     if (m.order.carrySeconds) ev = carry(chain, 'k', ev);
     if (!ev.go) { conf = null; continue; }
     const need = m.order.confirmSeconds;
@@ -53,7 +53,7 @@ function runMarket(m, rows, outcome) {
     attempts++;
     if (!f) { if (attempts >= MAX_ATTEMPTS) return null; conf = null; continue; }
     const won = ev.side === outcome;
-    return { t: r.t, rem: r.rem, side: ev.side, ask: ev.ask, avg: f.cost / f.shares, cost: f.cost, shares: f.shares, won, pnl: (won ? f.shares : 0) - f.cost };
+    return { t: r.t, rem: r.remaining, side: ev.side, ask: ev.ask, avg: f.cost / f.shares, cost: f.cost, shares: f.shares, won, pnl: (won ? f.shares : 0) - f.cost };
   }
   return null;
 }
@@ -64,26 +64,44 @@ const outcomes = new Map(desk.prepare("SELECT slug, outcome FROM markets WHERE k
 const btcK = new Map(desk.prepare("SELECT start, price_to_beat k FROM markets WHERE kind='5m' AND asset='btc' AND price_to_beat IS NOT NULL").all().map(r => [r.start, r.k]));
 const kAt = t => { for (let s0 = Math.floor(t / 300) * 300, i = 0; i < 6; i++, s0 -= 300) if (btcK.has(s0)) return btcK.get(s0); return null; };
 const btcMove12h = t => { const a = kAt(t), b = kAt(t - 43200); return a && b ? (a / b - 1) * 100 : null; };
-const HI = Math.max(...models.map(m => m.window.from)) + 15, LO = Math.min(...models.map(m => m.window.to - (m.order.carrySeconds || 0))) - 2;
+// Openings per coin and round, for "last round's move" (official, else our own; the recording fills gaps).
+const kMap = new Map(desk.prepare("SELECT asset, start, COALESCE(price_to_beat, own_opening) k FROM markets WHERE kind='5m'").all().filter(r => r.k).map(r => [r.asset + '|' + r.start, r.k]));
+// Rows needed per round: the longest window start plus the longest look-back (inside the round), down to the last entry.
+const HI = Math.min(300, Math.max(...models.map(m => m.window.from + lookback(m)))) + 15, LO = Math.min(...models.map(m => m.window.to - (m.order.carrySeconds || 0))) - 2;
 const from = job.from || 0, to = job.to || 1e12;
-const cand = Object.fromEntries(models.map(m => [m.id, []])), buf = new Map();
-let markets = 0, rowsN = 0, lastT = 0; const t0 = Date.now();
-function finish(key) {
-  const rows = buf.get(key); buf.delete(key);
-  const [asset, s] = key.split('|'), start = +s, outcome = outcomes.get(`${asset}-updown-5m-${start}`);
-  if (!outcome || rows.length < 10 || start < from || start >= to) return;
-  markets++; rows.sort((a, b) => a.t - b.t);
-  for (const m of models) { const tr = runMarket(m, rows, outcome); if (tr) cand[m.id].push({ asset, start, ...tr }); }
+const cand = Object.fromEntries(models.map(m => [m.id, []])), buf = new Map();   // start → Map(asset → rows)
+let markets = 0, rowsN = 0; const t0 = Date.now();
+// One coin's round as frames (rows with a book and no wait), with the spot 10 s earlier and the previous opening.
+function frames(asset, start, rows) {
+  rows.sort((x, y) => x.t - y.t);
+  const prevK = kMap.get(asset + '|' + (start - 300)) ?? null, out = [];
+  for (const r of rows) { if (r.k && !kMap.has(asset + '|' + start)) kMap.set(asset + '|' + start, r.k); if (r.wait || !r.book) continue; const d = snap(r); d.rate = r.rate; d.prevK = prevK; d.btcMove12h = btcMove12h(r.t); out.push(d); }
+  for (let i = 0, j = 0; i < out.length; i++) { const want = out[i].t - 10; while (j + 1 < i && out[j + 1].t <= want) j++; out[i].cl10 = out[j] && out[j].t <= want && want - out[j].t < 2 ? out[j].cl : null; }
+  return { frames: out, rate: rows[0]?.rate ?? 0.07, tick: rows[0]?.tick ?? 0.01, n: rows.length,
+    idx(t) { let lo = 0, hi = out.length - 1, best = -1; while (lo <= hi) { const k = (lo + hi) >> 1; if (out[k].t <= t + 1e-9) { best = k; lo = k + 1; } else hi = k - 1; } return best; } };
+}
+// A whole round: every coin's frames first, so a model can read other coins at the same moment.
+function finish(start) {
+  const byAsset = buf.get(start); buf.delete(start);
+  const mk = Object.fromEntries([...byAsset].map(([asset, rows]) => [asset, frames(asset, start, rows)]));
+  if (start < from || start >= to) return;
+  for (const [asset, x] of Object.entries(mk)) {
+    const outcome = outcomes.get(`${asset}-updown-5m-${start}`);
+    if (!outcome || x.n < 10 || !x.frames.length) continue;
+    markets++;
+    for (const m of models) { const tr = runMarket(m, x, outcome, mk); if (tr) cand[m.id].push({ asset, start, ...tr }); }
+  }
 }
 const span = desk.prepare("SELECT MIN(start) a, MAX(start) b FROM markets WHERE kind='5m'").get();
 for (const r of tape.prepare('SELECT * FROM tape WHERE rem <= ? AND rem >= ?').iterate(HI, LO)) {
-  const key = r.asset + '|' + r.start; let l = buf.get(key); if (!l) buf.set(key, l = []); l.push(r); lastT = r.t;
+  let g = buf.get(r.start); if (!g) buf.set(r.start, g = new Map());
+  let l = g.get(r.asset); if (!l) g.set(r.asset, l = []); l.push(r);
   if (++rowsN % 200000 === 0) {
-    for (const k of [...buf.keys()]) if (+k.split('|')[1] + 330 < r.t) finish(k);
+    for (const st of [...buf.keys()].sort((x, y) => x - y)) if (st + 330 < r.t) finish(st);
     out({ progress: { at: r.t, markets, seconds: Math.round((Date.now() - t0) / 1000), share: span?.b > span?.a ? Math.min(1, (r.t - span.a) / (span.b - span.a)) : null } });
   }
 }
-for (const k of [...buf.keys()]) finish(k);
+for (const st of [...buf.keys()].sort((x, y) => x - y)) finish(st);
 
 const day = t => new Date(t * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
 const result = { markets, seconds: Math.round((Date.now() - t0) / 1000), models: {} };

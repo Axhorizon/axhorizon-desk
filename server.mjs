@@ -13,7 +13,7 @@ import { Tape } from './lib/tape.mjs';
 import { RedundantBooks } from './lib/clobws.mjs';
 import { LiveBroker } from './lib/live.mjs';
 import { SETTINGS, applySettings } from './lib/settings.mjs';
-import { ModelBook, SIGNALS, SIDES, OPS, blankModel, validate } from './lib/models.mjs';
+import { ModelBook, SIGNALS, SIDES, OPS, FNS, MATH, COINS, LIMITS, blankModel, validate } from './lib/models.mjs';
 import * as pm from './lib/polymarket.mjs';
 import { stats, equity } from './lib/analysis.mjs';
 import { now, errText } from './lib/util.mjs';
@@ -321,7 +321,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/phone/renew') { phone.renew(); return send(res, 200, { ok: true, phone: phoneView() }); }
     if (req.method === 'POST' && p === '/api/recording') { const b = await body(req); if (b.on) recorder.start(); else recorder.stop(); return send(res, 200, { ok: true, recording: recorder.view() }); }
     // ---- models
-    if (req.method === 'GET' && p === '/api/models') return send(res, 200, { models: models.list, member: (models.remote || []).map(m => ({ id: m.id, name: m.name, color: m.color, enabled: m.enabled, locked: true })), signals: SIGNALS, sides: SIDES, ops: OPS, blank: blankModel(models.list.length + 1) });
+    if (req.method === 'GET' && p === '/api/models') return send(res, 200, { models: models.list, member: (models.remote || []).map(m => ({ id: m.id, name: m.name, color: m.color, enabled: m.enabled, locked: true })), signals: SIGNALS, sides: SIDES, ops: OPS, fns: FNS, math: MATH, coins: COINS, limits: LIMITS, blank: blankModel(models.list.length + 1) });
     if (req.method === 'POST' && p === '/api/models') { const m = models.upsert(await body(req)); statCache.at = 0; return send(res, 200, { ok: true, model: m }); }
     if (req.method === 'POST' && p === '/api/models/delete') { const { id } = await body(req); if (live.liveProfiles().includes(String(id))) return send(res, 400, { error: 'Switch the model off for Live first (Settings → Live trading)' }); models.remove(String(id)); statCache.at = 0; return send(res, 200, { ok: true }); }
     // ---- backtest

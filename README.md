@@ -14,7 +14,8 @@ model. Paper trading and backtests need no account, sign-in or key of any kind.
 
 **[Download the Windows installer](https://github.com/Axhorizon/axhorizon-desk/releases/latest)** – free, open source.
 
-- **Models without code** – side, time window, any number of signals (spot vs price to beat, volatility, Binance move, spread, depth, edge …) and order settings.
+- **Models without code** – side, time window and free conditions: 28 signals on any of the 7 coins, read now, N seconds ago, as a change or as the low / high / average over N seconds, combined with − + × ÷, compared with a number or another signal, with NOT, |x|, hold times and any-of groups.
+- **Charts in their own windows** – open as many chart windows as you like, one coin each, next to the desk or on another screen.
 - **Paper first** – every switched-on model trades on its own paper bankroll, side by side.
 - **Backtests on real order books** – the desk records the books and prices it watches; backtests replay them through the same rules the live engine uses.
 - **Live from your own wallet** – official Polymarket SDK, key encrypted on your PC, per-model stakes, daily spend and loss limits, automatic pause when orders get no answer.
@@ -55,17 +56,32 @@ A model is a set of rules – no code:
 1. **Side** – what it buys: the market favourite, the spot side (Chainlink spot vs the price to beat),
    the Binance move direction, or the desk model's side.
 2. **Window** – when in the round it may buy (time left).
-3. **Signals** – any number of rules that must all hold. Every signal is measured for the chosen side
-   (positive = in our favour): seconds left, price incl. fee, best ask, market chance, spread, spot vs price to beat
-   (σ and bps), volatility, Binance move (bps and σ), spot move last 10 s, buyers on our side, desk model chance, edge,
-   ask depth, BTC move last 12 h (signed and either way).
+3. **Conditions** – up to 30 that must all hold, plus up to 6 *any-of* groups where one condition of the group is
+   enough ("this or that"). A condition is
+
+   `[NOT] [|] A [− + × ÷ B] [|]  ≥ ≤ > <  number  or  C + number   [held N s]`
+
+   where A, B and C are terms: a signal on this coin or on any other of the 7 coins, read **now**, **N s ago**, as the
+   **change over N s**, or as the **lowest / highest / average over N s** (look-backs stay inside the current round,
+   up to 300 s). Every signal is measured for the chosen side (positive = in our favour); a signal of another coin
+   is measured in the same direction (Up or Down) as this coin's side. *Held N s*: the condition must hold without a
+   break for N seconds before it counts. Signals:
+   - Time: seconds left, hour of day (UTC), weekday (UTC)
+   - Price & book: price incl. fee, best ask, best ask on the other side, both asks added, market chance, spread,
+     ask depth, size at best ask, bid depth, buyers on our side, book pressure (bids vs asks on our side)
+   - Spot & price to beat: spot vs price to beat (σ and bps), spot move last 10 s, volatility, last round's move
+   - Binance: move (bps and σ), Binance vs price to beat, Binance vs Chainlink
+   - Model: desk model chance, edge, model vs market
+   - Market: BTC move last 12 h (signed and either way)
+
+   Models saved by earlier versions (one signal against one number) load unchanged.
 4. **Order** – stake, max price, limit + cents, how long the signal must hold, share of each book level, minimum $,
    and follow-on: a signal that began inside the window may still buy up to N s after it closes while it holds unbroken on the same side.
 5. **Risk** – daily stop (no new buys once today's settled result ≤ −X $, Stockholm day, per paper / Live) and max buys a day.
 
 Models can be added, duplicated, edited, switched on/off and removed. Each model has its own paper bankroll.
 One buy per market and model. Saved in `data/models.json`. The main window shows, for the selected coin, every
-switched-on model's rules with the live value and ✓ / ✕. The desk model chance is the textbook estimate
+switched-on model's conditions with the live value and ✓ / ✕ (any-of groups indented under their group). The desk model chance is the textbook estimate
 Φ(ln(spot / price to beat) / (σ·√seconds left)).
 
 ## Backtest
@@ -73,7 +89,8 @@ switched-on model's rules with the live value and ✓ / ✕. The desk model chan
 ⚙ Settings → *Recording & backtests*: **Start / Stop recording**, the file to record to, samples a second, days kept,
 and which recording (and outcomes database) backtests read. It records every coin on Watch, Paper or LIVE – coins on
 Off are not recorded – and stays on across restarts until it is stopped. A REC chip in the top bar shows it is running.
-A backtest runs the chosen models over that recording with exactly the live rules: the same signals, the same
+A backtest runs the chosen models over that recording with exactly the live rules: the same conditions (with the same
+look-backs inside the round and the same data from the other coins at the same moment), the same
 confirmation, one buy per market, a fill on the recorded book ~0.8 s later (ask levels up to the limit, the model's
 share of each level), the official outcomes, daily stop and max buys. It runs in its own process and reports per day.
 
@@ -87,6 +104,13 @@ Safety: one order at a time, never a retry of a real order, limits per model and
 restart, a pause after 3 orders in a row without an answer – lifted automatically (at most 3 times a day) once
 Polymarket confirms none of them filled; a found fill keeps the pause until it is checked by hand.
 The stake must cover Polymarket's minimum of 5 shares at the model's max price.
+
+## Chart windows
+
+**⧉ New chart window** in the chart's header opens the round chart in a window of its own: coin buttons (or keys 1–7),
+Round / 15 min / 30 min, the price, price to beat, distance in bps, time left, Up / Down asks and the round. Open as
+many as you like – one per coin, side by side or on another screen. The Fills & events pane on the right can be
+hidden (**Hide ›**) to give the desk's own chart more room; the choice is remembered on this PC.
 
 ## Phone link
 
@@ -107,7 +131,8 @@ port (the recording settings are in their own card). Most apply at once; the one
 axhorizon.se). A strategy key issued by Axhorizon, valid for a set time, unlocks Axhorizon's own models for the account;
 it is entered once and checked by axhorizon.se. The models then run like your own models (paper and Live). They are
 kept in memory only – never written to `models.json` or anywhere else on the PC, never shown as rules, never
-backtested here – read again every 15 minutes, and removed at sign-out, restart, or when the key expires.
+backtested here. On screen they show only whether they wait or buy and an unnamed ✓ / ✕ per check: no condition
+text, values, thresholds, window, max price or stop – read again every 15 minutes, and removed at sign-out, restart, or when the key expires.
 *Keep me signed in on this PC* (on by default) saves the session token from axhorizon.se – never the password –
 encrypted for your Windows user (DPAPI) in `data/account.dpapi`; at the next start the Desk signs in by itself and
 loads the models again. The session lasts 30 days; *Sign out* deletes the file.

@@ -204,8 +204,17 @@ class Worker:
             raise SafeError(f'Insufficient account cash (${cash:.2f})')
         # Notional so that price + taker fee stays inside the stake, with 1 % margin.
         amount = (stake / (1 + rate * (1 - limit)) * Decimal('0.99')).quantize(Decimal('.01'), rounding=ROUND_DOWN)
-        signed = self.secure.create_market_order(asset_id=str(a['token']), side='BUY', amount=str(amount),
-                                                 max_spend=str(stake), max_price=str(limit), order_type='FOK')
+        try:
+            signed = self.secure.create_market_order(asset_id=str(a['token']), side='BUY', amount=str(amount),
+                                                     max_spend=str(stake), max_price=str(limit), order_type='FOK')
+        except Exception as e:
+            # The SDK checks the order book before signing: these are refusals, nothing has been sent.
+            kind = type(e).__name__
+            if kind == 'InsufficientLiquidityError':
+                raise SafeError('Not enough offered at or below the limit right now - nothing was sent') from None
+            if kind == 'UserInputError':
+                raise SafeError('Order refused before sending (amount or price outside the market rules) - nothing was sent') from None
+            raise
         gross = Decimal(signed.maker_amount) / 1_000_000; shares = Decimal(signed.taker_amount) / 1_000_000
         if signed.order_type != 'FOK' or signed.side != 'BUY' or str(signed.token_id) != str(a['token']):
             raise SafeError('Signed order differs from the requested order')
@@ -262,7 +271,8 @@ def main():
             except Exception:
                 stage = 'post' if getattr(w, 'posting', False) else 'pre'
                 out = {'id': req.get('id'), 'ok': False, 'stage': stage,
-                       'error': 'Request failed. Check the connection, account and key.'}
+                       'error': 'Request failed before anything was sent. Check the connection, account and key.' if stage == 'pre'
+                                else 'Request failed. Check the connection, account and key.'}
             finally:
                 req.clear(); line = None
             print(json.dumps(out, allow_nan=False), flush=True)

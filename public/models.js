@@ -29,6 +29,7 @@
   // ------------------------------------------------------------ layout
   function render() {
     if (!open || !CAT) return;
+    const keep = $('medit')?.scrollTop || 0;
     $('mpanel').innerHTML = `
       <div class="mph"><b>Models &amp; backtest</b><span class="dim">Build your own rules, switch them on for paper trading, and test them on the recorded markets.</span><button class="gear" id="mpClose">Close ✕</button></div>
       <div class="mpb">
@@ -44,6 +45,7 @@
         <section class="medit" id="medit">${cur ? editor() : '<div class="dim pad">Create a model with “+ New”.</div>'}</section>
         <section class="mbt" id="mbt">${backtest()}</section>
       </div>`;
+    if ($('medit')) $('medit').scrollTop = keep;
     wire();
   }
 
@@ -61,16 +63,17 @@
           <div class="note">Follow-on: a signal that started inside the window may still buy up to this many seconds after it closes, if it holds without a break on the same side. 0 = off.</div>
           <div class="note">A round lasts 5:00. The model may buy only between these times left.</div></div>
       </div>
-      <div class="card"><h5>3 · Signals – all must hold <span class="dim">(${m.conditions.length})</span></h5>
-        <table class="ct">${m.conditions.map((c, i) => `<tr data-i="${i}">
-          <td><select data-f="signal">${opt(sig, c.signal)}</select></td>
-          <td><select data-f="op">${CAT.ops.map(o => `<option ${o === c.op ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
-          <td><input data-f="value" type="number" step="any" value="${c.value}"></td>
-          <td class="dim u">${esc(sig[c.signal]?.unit || '')}</td>
-          <td class="dim hlp" title="${esc(sig[c.signal]?.help || '')}">ⓘ</td>
-          <td><button class="btn x" data-del="${i}" title="Remove signal">✕</button></td></tr>`).join('')}</table>
-        <button class="btn" id="eAddC">+ Add signal</button>
-        <details class="cat"><summary>What the signals mean</summary>${Object.values(sig).map(s => `<div><b>${esc(s.label)}</b> <span class="dim">${esc(s.unit)}</span> – ${esc(s.help)}</div>`).join('')}</details></div>
+      <div class="card conds"><h5>3 · Conditions</h5>
+        <div class="note how">A condition compares one signal – or two combined with − + × ÷ – with a number or with another signal. Each signal can be read now, as it was N seconds ago, as its change over N seconds, or as its lowest, highest or average over N seconds, always inside the current round. Signals of another coin are measured in the direction of this coin's side, so "BTC spot vs price to beat" is positive when BTC moves our way. A condition can also be turned around (NOT), use the size of a value whichever way it points (|x|), or need to hold for a number of seconds before it counts.</div>
+        <div class="cgh"><span></span><span>Coin</span><span>Signal</span><span>Read</span><span>Seconds</span><span></span></div>
+        <div class="cgt">All of these must hold <span class="dim mono">${m.conditions.length}</span></div>
+        ${m.conditions.map((c, i) => cblock(c, 'm.' + i, i + 1)).join('')}
+        <div class="cadd"><button class="btn" data-addc="m">+ Add condition</button></div>
+        ${(m.anyOf || []).map((g, gi) => `<div class="cgt grp">Any of group ${gi + 1} – at least one must hold <span class="dim mono">${g.length}</span><button class="btn x" data-delg="${gi}" title="Remove this group">Remove group</button></div>
+          ${g.map((c, i) => cblock(c, 'g.' + gi + '.' + i, (gi + 1) + '.' + (i + 1))).join('')}
+          <div class="cadd"><button class="btn" data-addc="g.${gi}">+ Add condition to group ${gi + 1}</button></div>`).join('')}
+        <div class="cadd"><button class="btn" id="eAddG">+ Add an any-of group</button><span class="dim">A group holds when one of its conditions holds – for "this or that" rules.</span></div>
+        <details class="cat"><summary>What the signals mean</summary>${Object.values(sig).map(x => `<div><b>${esc(x.label)}</b> <span class="dim">${esc(x.unit)}</span> – ${esc(x.help)}</div>`).join('')}</details></div>
       <div class="egrid">
         <div class="card"><h5>4 · Order</h5>
           <div class="rowg"><label>Stake $<input id="oStake" type="number" min="1" step="1" value="${m.order.stake}"></label><label>Max price<input id="oMax" type="number" min="0.02" max="0.99" step="0.01" value="${m.order.maxPrice}"></label></div>
@@ -80,6 +83,51 @@
           <div class="rowg"><label>Daily stop $ (0 = off)<input id="rStop" type="number" min="0" step="1" value="${m.risk.dailyStopUsd}"></label><label>Max buys a day (0 = off)<input id="rMax" type="number" min="0" step="1" value="${m.risk.maxBuysPerDay}"></label></div>
           <div class="note">Daily stop: no new buys once today's settled result is at or below minus this amount (Stockholm day). It is set at the model's stake; in Live it follows your Live stake with the same ratio (e.g. 20 $ at a 7 $ stake → 22.86 $ at 8 $). One buy per market and model, always.</div></div>
       </div>`;
+  }
+
+  // One condition: row 1 the first term, row 2 an optional second term (− + × ÷), row 3 the comparison (a number,
+  // or a signal plus an offset), row 4 NOT / |x| / hold and the condition as text. Fields that do not apply are
+  // hidden in place, so a block never changes size.
+  const OPS_TXT = { '>=': '≥', '<=': '≤', '>': '>', '<': '<' }, MATH_TXT = { '-': '−', '+': '+', '*': '×', '/': '÷' };
+  const FN_SHORT = { ago: x => x + ' s ago', change: x => 'change ' + x + ' s', min: x => 'low ' + x + ' s', max: x => 'high ' + x + ' s', avg: x => 'avg ' + x + ' s' };
+  const termTxt = t => (t.coin && t.coin !== 'self' ? t.coin.toUpperCase() + ' ' : '') + (CAT.signals[t.signal]?.label || t.signal) + (t.fn && t.fn !== 'now' ? ' · ' + FN_SHORT[t.fn](t.secs) : '');
+  const condTxt = c => { let e = termTxt(c.a) + (c.math ? ' ' + MATH_TXT[c.math] + ' ' + termTxt(c.b) : ''); if (c.abs) e = '|' + e + '|';
+    const r = c.vs ? termTxt(c.vs) + (c.value ? (c.value < 0 ? ' − ' : ' + ') + Math.abs(c.value) : '') : String(c.value);
+    return (c.not ? 'NOT ' : '') + e + ' ' + OPS_TXT[c.op] + ' ' + r + (c.hold ? ' · held ' + c.hold + ' s' : ''); };
+  const coinOpt = v => CAT.coins.map(k => `<option value="${k}" ${k === v ? 'selected' : ''}>${k === 'self' ? 'This coin' : k.toUpperCase()}</option>`).join('');
+  const sigOpt = v => { const g = {}; for (const [k, x] of Object.entries(CAT.signals)) (g[x.g] ||= []).push([k, x]);
+    return Object.entries(g).map(([n, l]) => `<optgroup label="${esc(n)}">${l.map(([k, x]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(x.label)}${x.unit && !x.label.includes('(' + x.unit + ')') ? ' (' + esc(x.unit) + ')' : ''}</option>`).join('')}</optgroup>`).join(''); };
+  const fnOpt = v => Object.entries(CAT.fns).map(([k, x]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const T = (t, p) => { t = t || { signal: 'spotBps', coin: 'self', fn: 'now', secs: 0 };
+    return `<select data-t="${p}.coin" class="tc">${coinOpt(t.coin || 'self')}</select><select data-t="${p}.signal" class="ts">${sigOpt(t.signal)}</select><select data-t="${p}.fn" class="tf">${fnOpt(t.fn || 'now')}</select><input data-t="${p}.secs" class="tn mono ${!t.fn || t.fn === 'now' ? 'off' : ''}" type="number" min="1" max="300" step="1" value="${t.secs || 30}">`; };
+  function cblock(c, path, label) {
+    const kind = c.vs ? (c.vs.coin || 'self') : 'num';
+    return `<div class="cb ${c.math ? '' : 'nomath'} ${c.vs ? 'vs' : 'num'}" data-path="${path}">
+      <span class="cn mono">${label}</span>${T(c.a, 'a')}<button class="btn x" data-delc="${path}" title="Remove condition">✕</button>
+      <select data-f="math" class="cm" title="Combine with a second signal: minus, plus, times or divided by">${Object.entries(CAT.math).map(([k, x]) => `<option value="${k}" ${k === (c.math || '') ? 'selected' : ''}>${k ? MATH_TXT[k] : '—'}</option>`).join('')}</select><span class="bt">${T(c.b, 'b')}</span><span></span>
+      <select data-f="op" class="co">${CAT.ops.map(o => `<option value="${o}" ${o === c.op ? 'selected' : ''}>${OPS_TXT[o]}</option>`).join('')}</select>
+      <select data-f="kind" class="ck"><option value="num" ${kind === 'num' ? 'selected' : ''}>Number</option>${CAT.coins.map(k => `<option value="${k}" ${kind === k ? 'selected' : ''}>${k === 'self' ? 'This coin' : k.toUpperCase()}</option>`).join('')}</select>
+      <span class="cv"><input data-f="value" class="mono" type="number" step="any" value="${c.value ?? 0}"><span class="vsx"><select data-t="vs.signal" class="ts">${sigOpt(c.vs?.signal || 'spotBps')}</select></span></span><span class="vsx"><select data-t="vs.fn" class="tf">${fnOpt(c.vs?.fn || 'now')}</select></span><span class="vsx"><input data-t="vs.secs" class="tn mono ${!c.vs?.fn || c.vs.fn === 'now' ? 'off' : ''}" type="number" min="1" max="300" step="1" value="${c.vs?.secs || 30}"></span><span class="vsx plus mono" title="Added to the compared signal">+ <input data-f="offset" class="mono" type="number" step="any" value="${c.vs ? c.value : 0}"></span>
+      <span class="opts"><button class="btn tog ${c.not ? 'on' : ''}" data-f="not" title="Turn the condition around">NOT</button><button class="btn tog ${c.abs ? 'on' : ''}" data-f="abs" title="Size of the value, whichever way it points">|x|</button></span>
+      <span class="ctx dim" title="${esc(condTxt(c))}">${esc(condTxt(c))}</span><span class="hl">held for</span><input data-f="hold" class="mono tn" type="number" min="0" max="120" step="1" value="${c.hold || 0}"><span class="dim">s</span>
+    </div>`;
+  }
+  function readBlock(el) {
+    const q = k => el.querySelector(`[data-t="${k}"]`), f = k => el.querySelector(`[data-f="${k}"]`);
+    const t = p => { const fn = q(p + '.fn').value; return { coin: q(p + '.coin')?.value || 'self', signal: q(p + '.signal').value, fn, secs: fn === 'now' ? 0 : Number(q(p + '.secs').value) }; };
+    const math = f('math').value, kind = f('kind').value;
+    const c = { a: t('a'), math, b: math ? t('b') : null, abs: f('abs').classList.contains('on'), op: f('op').value, not: f('not').classList.contains('on'), hold: Number(f('hold').value) || 0 };
+    if (kind === 'num') { c.vs = null; const v = f('value').value.trim(); c.value = v === '' ? null : Number(v); }
+    else { c.vs = { coin: kind, signal: q('vs.signal').value, fn: q('vs.fn').value, secs: q('vs.fn').value === 'now' ? 0 : Number(q('vs.secs').value) }; c.value = Number(f('offset').value) || 0; }
+    return c;
+  }
+  // Shows and hides the fields of a block in place after a choice changed, and refreshes its text.
+  function syncBlock(el) {
+    const f = k => el.querySelector(`[data-f="${k}"]`);
+    el.classList.toggle('nomath', !f('math').value);
+    el.classList.toggle('num', f('kind').value === 'num'); el.classList.toggle('vs', f('kind').value !== 'num');
+    for (const sel of el.querySelectorAll('select.tf')) { const n = sel.parentElement.querySelector(`[data-t="${sel.dataset.t.replace('.fn', '.secs')}"]`) || el.querySelector(`[data-t="${sel.dataset.t.replace('.fn', '.secs')}"]`); if (n) n.classList.toggle('off', sel.value === 'now'); }
+    try { const x = el.querySelector('.ctx'), t = condTxt(readBlock(el)); x.textContent = t; x.title = t; } catch {}
   }
 
   function backtest() {
@@ -108,7 +156,9 @@
     if (!cur || !$('eName')) return;
     cur.name = $('eName').value; cur.color = $('eColor').value; cur.side = $('eSide').value;
     cur.window = { from: toSec($('eFrom').value), to: toSec($('eTo').value) };
-    cur.conditions = [...document.querySelectorAll('.ct tr')].map(tr => ({ signal: tr.querySelector('[data-f=signal]').value, op: tr.querySelector('[data-f=op]').value, value: Number(tr.querySelector('[data-f=value]').value) }));
+    const blocks = [...document.querySelectorAll('#medit .cb')];
+    cur.conditions = blocks.filter(el => el.dataset.path.startsWith('m.')).map(readBlock);
+    cur.anyOf = (cur.anyOf || []).map((g, gi) => blocks.filter(el => el.dataset.path.startsWith('g.' + gi + '.')).map(readBlock));
     cur.order = { stake: +$('oStake').value, maxPrice: +$('oMax').value, extraCents: +$('oExtra').value, confirmSeconds: +$('oConf').value, carrySeconds: +$('eCarry').value, fillShare: +$('oFill').value / 100, minSpend: +$('oMin').value };
     cur.risk = { dailyStopUsd: +$('rStop').value, maxBuysPerDay: +$('rMax').value };
   }
@@ -137,10 +187,21 @@
     };
     if (cur && $('eName')) {
       for (const el of $('medit').querySelectorAll('input, select')) { el.addEventListener('input', markDirty); el.addEventListener('change', markDirty); }
-      for (const el of $('medit').querySelectorAll('[data-f=signal]')) el.addEventListener('change', () => { readEditor(); render(); markDirty(); });
+      for (const el of $('medit').querySelectorAll('.cb')) {
+        el.addEventListener('change', () => syncBlock(el)); el.addEventListener('input', () => syncBlock(el));
+        for (const b of el.querySelectorAll('.tog')) b.onclick = () => { b.classList.toggle('on'); syncBlock(el); markDirty(); };
+      }
       $('eSave').onclick = save;
-      $('eAddC').onclick = () => { readEditor(); cur.conditions.push({ signal: 'spotSigma', op: '>=', value: 1 }); dirty = true; render(); };
-      for (const b of document.querySelectorAll('[data-del]')) b.onclick = () => { readEditor(); cur.conditions.splice(+b.dataset.del, 1); dirty = true; render(); };
+      const blank = () => ({ a: { signal: 'spotSigma', coin: 'self', fn: 'now', secs: 0 }, math: '', b: null, abs: false, op: '>=', vs: null, value: 1, not: false, hold: 0 });
+      for (const b of document.querySelectorAll('[data-addc]')) b.onclick = () => { readEditor(); const p = b.dataset.addc;
+        if (p === 'm') { if (cur.conditions.length >= CAT.limits.conditions) return say('At most ' + CAT.limits.conditions + ' conditions'); cur.conditions.push(blank()); }
+        else { const g = cur.anyOf[+p.split('.')[1]]; if (g.length >= CAT.limits.perGroup) return say('At most ' + CAT.limits.perGroup + ' conditions in a group'); g.push(blank()); }
+        dirty = true; render(); };
+      for (const b of document.querySelectorAll('[data-delc]')) b.onclick = () => { readEditor(); const p = b.dataset.delc.split('.');
+        if (p[0] === 'm') cur.conditions.splice(+p[1], 1); else { cur.anyOf[+p[1]].splice(+p[2], 1); if (!cur.anyOf[+p[1]].length) cur.anyOf.splice(+p[1], 1); }
+        dirty = true; render(); };
+      for (const b of document.querySelectorAll('[data-delg]')) b.onclick = () => { readEditor(); cur.anyOf.splice(+b.dataset.delg, 1); dirty = true; render(); };
+      $('eAddG').onclick = () => { readEditor(); cur.anyOf ||= []; if (cur.anyOf.length >= CAT.limits.groups) return say('At most ' + CAT.limits.groups + ' groups'); cur.anyOf.push([blank(), blank()]); dirty = true; render(); };
       $('eDup').onclick = async () => {
         readEditor(); const copy = { ...structuredClone(cur), id: undefined, name: (cur.name + ' copy').slice(0, 40), enabled: false };
         const r = await post('/api/models', copy); if (r.error) return say(r.error); say('Copy added (switched off)'); await load(r.model.id);

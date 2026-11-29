@@ -147,3 +147,84 @@ html, body, .top, .livestrip, .pane, .drawer, .mpanel, .menu, .tt th, .mlist, .m
 /* model colour squares: .sw is also the old streaming switch in terminal.css – drop its knob and size on the squares */
 i.sw { width: 9px; height: 9px; }
 i.sw::after { display: none; }
+
+/* Free conditions (Models → 3 · Conditions). Every condition is a block of four fixed rows on one grid:
+   term · second term (− + × ÷) · comparison · options. Fields that do not apply are hidden in place, so
+   nothing moves when a choice changes. */
+.conds .how { margin: 0 0 10px; max-width: 760px; }
+.cgh, .cb { display: grid; grid-template-columns: 64px 100px minmax(150px, 1fr) 132px 56px 70px; column-gap: 6px; align-items: center; }
+.cgh { font-size: 11px; color: var(--dim); padding: 0 0 4px; }
+.cgt { display: flex; align-items: center; gap: 10px; padding: 10px 0 6px; border-top: 1px solid var(--line); font-weight: 600; }
+.cgt.grp { margin-top: 8px; }
+.cgt .btn { margin-left: auto; }
+.cb { grid-template-rows: repeat(4, 28px); row-gap: 3px; padding: 6px 0 8px; border-bottom: 1px solid var(--line); }
+.cb select, .cb input { width: 100%; min-width: 0; box-sizing: border-box; height: 26px; padding: 3px 6px; }
+.cb .cn { color: var(--dim); font-size: 11px; }
+.cb .bt { grid-column: span 4; display: grid; grid-template-columns: subgrid; align-items: center; }
+.cb.nomath .bt { visibility: hidden; }
+.cb .cv { display: block; }
+.cb .cv .vsx { display: none; }
+.cb.vs .cv > input { display: none; }
+.cb.vs .cv .vsx { display: block; }
+.cb.num .vsx { visibility: hidden; }
+.cb.vs .vsx { visibility: visible; }
+.cb .plus { display: flex; align-items: center; gap: 4px; color: var(--dim); }
+.cb .plus input { width: 52px; }
+.cb .tn.off { visibility: hidden; }
+.cb .opts { display: flex; gap: 4px; }
+.cb .btn.tog { padding: 3px 0; width: 30px; font: 600 10px var(--mono); color: var(--dim); text-align: center; cursor: pointer; opacity: 1; }
+.cb .btn.tog.on { color: var(--info); border-color: var(--info); }
+.cb .ctx { grid-column: span 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.cb .hl { text-align: right; color: var(--dim); font-size: 11px; }
+.cb > .btn.x { justify-self: end; }
+.cadd { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.cadd .dim { font-size: 11px; }
+/* rule panel: groups and their conditions */
+.mx tr.grp td:first-child { color: var(--text); }
+.mx tr.sub td:first-child { padding-left: 14px; }
+
+/* Coin rows (28 Nov): taller, an arrow for the settling price vs the price to beat, and the Down–Up meter on a
+   second line – fair value and market as marks, Binance's 60 s move as a strip from the middle. Fixed sizes. */
+.wl-head, .wl { grid-template-columns: 60px 80px 50px 86px 44px 30px 44px; column-gap: 6px; }
+.wl { height: auto; grid-template-rows: 30px 18px; row-gap: 3px; padding-top: 6px; padding-bottom: 7px; }
+.wl .coin { font-size: 13px; display: grid; grid-template-columns: auto 14px; column-gap: 5px; align-items: center; justify-content: start; }
+.wl .coin small { grid-column: 1 / -1; }
+.wl .ar { font-style: normal; font-size: 9px; line-height: 1; width: 14px; text-align: center; }
+.wl .ar.up { color: var(--up); } .wl .ar.dn { color: var(--down); } .wl .ar.na { color: var(--faint); }
+.wl > div.r { font-size: 12.5px; }
+.wl .pm { grid-column: 1 / span 6; position: relative; height: 16px; border: 1px solid var(--line);
+  background: linear-gradient(90deg, rgba(240,97,109,.16), transparent 45%, transparent 55%, rgba(46,189,133,.16)); }
+.wl .pm .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line2); }
+.wl .pm .lbl { position: absolute; top: 1px; font: 500 10px var(--sans); color: var(--dim); } .wl .pm .lbl.l { left: 5px; } .wl .pm .lbl.r { right: 5px; }
+.wl .pm .mk { position: absolute; top: 2px; bottom: 2px; width: 3px; transform: translateX(-1px); }
+.wl .pm .mk.model { background: #5b9cff; } .wl .pm .mk.market { background: #cbd5e1; }
+.wl .pm .mom { position: absolute; bottom: 2px; height: 3px; background: #f0b90b; opacity: .9; }
+.wl .pmv { grid-column: 7; display: flex; justify-content: space-between; font-size: 10.5px; }
+.wl .pmv .f { color: #5b9cff; } .wl .pmv .m { color: #cbd5e1; }
+.pmkey { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 7px 10px; font-size: 10.5px; color: var(--dim); border-bottom: 1px solid var(--line); }
+.pmkey .k { display: inline-block; width: 9px; height: 9px; margin-right: 5px; vertical-align: -1px; }
+.pmkey .k.model { background: #5b9cff; } .pmkey .k.market { background: #cbd5e1; } .pmkey .k.mom { background: #f0b90b; height: 3px; vertical-align: 2px; }
+
+/* Fills & events pane: a Hide button in its header; hidden, it folds to a 26-px strip with a vertical label. */
+.rphide { background: none; border: 0; color: var(--dim); font: 500 11px var(--sans); cursor: pointer; padding: 0 0 0 10px; text-transform: none; letter-spacing: 0; }
+.rphide:hover { color: var(--text); }
+.rpshow { display: none; }
+body.noright .grid { grid-template-columns: 452px 1fr 26px; }
+body.noright .pane.right > :not(.rpshow) { display: none; }
+body.noright .rpshow { display: block; flex: 1; width: 26px; background: none; border: 0; border-left: 1px solid var(--line); color: var(--dim); cursor: pointer;
+  writing-mode: vertical-rl; font: 500 11px var(--sans); letter-spacing: .04em; padding: 12px 0; text-align: start; }
+body.noright .rpshow:hover { color: var(--text); background: #121821; }
+.ph .rphide { margin-left: 8px; }
+.lvtag { font: 700 9px var(--sans); color: #0b0e13; background: var(--live); padding: 1px 4px; margin-right: 5px; letter-spacing: .04em; }
+/* the taller coin rows: the Markets pane scrolls when the window is short, so every coin stays reachable */
+.pane.watch { overflow-y: auto; }
+
+/* "New chart window" in the chart header */
+.cwbtn { margin-left: auto; flex: none; background: none; border: 1px solid var(--line2); color: var(--dim); font: 500 11px var(--sans); padding: 2px 8px; cursor: pointer; text-transform: none; letter-spacing: 0; }
+.cwbtn:hover { color: var(--text); border-color: var(--dim); }
+/* dark, thin scroll bars everywhere (the default light ones broke the flat look) */
+::-webkit-scrollbar { width: 10px; height: 10px; background: #0d1117; }
+::-webkit-scrollbar-thumb { background: #232b36; border: 2px solid #0d1117; }
+::-webkit-scrollbar-thumb:hover { background: #2f3a48; }
+::-webkit-scrollbar-corner { background: #0d1117; }
+.cb .cv > input { max-width: 180px; }

@@ -73,7 +73,18 @@ function createWindow() {
   win.loadURL(URL);
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
   // External links open in the normal browser, never inside the desk.
-  win.webContents.setWindowOpenHandler(({ url }) => { if (!url.startsWith(URL)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith(URL + 'chart.html')) return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 680, minWidth: 560, minHeight: 360, backgroundColor: '#0d1117',
+      title: 'Chart – Axhorizon Polymarket Desk', icon: ICON, autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } };
+    if (!url.startsWith(URL)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  // Chart windows: no menu, and links inside them follow the same rules.
+  win.webContents.on('did-create-window', child => {
+    child.removeMenu();
+    child.webContents.setWindowOpenHandler(({ url }) => { if (!url.startsWith(URL)) shell.openExternal(url); return { action: 'deny' }; });
+    child.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(URL + 'chart.html')) { e.preventDefault(); if (!url.startsWith(URL)) shell.openExternal(url); } });
+  });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(URL)) { e.preventDefault(); shell.openExternal(url); } });
   // CSV export: save dialog instead of navigating away.
   win.webContents.session.on('will-download', (e, item) => {

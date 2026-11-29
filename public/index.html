@@ -28,13 +28,14 @@
     <div class="ph"><span>Markets</span><span class="wlbtns"><button data-all="paper">Paper all</button><button data-all="watch">Watch all</button><button data-all="off">Stop all</button></span></div>
     <div class="wl-head mono"><span>Coin</span><span class="r">TWAP</span><span class="r">vs PTB</span><span class="r">Up / Dn</span><span>Left</span><span>Sig</span><span>Mode</span></div>
     <div id="watchlist"></div>
+    <div class="pmkey"><span><i class="k model"></i>Fair value Up %</span><span><i class="k market"></i>Market Up %</span><span><i class="k mom"></i>Binance last 60 s</span><span class="dim">▲▼ settling price vs price to beat</span></div>
     <div class="ph sub"><span>How it works</span></div>
     <div class="howto dim">Build models under <b>Models &amp; backtest</b> and set coins to <b>Paper</b>: every switched-on model checks its rules on every coin many times a second and buys with paper money when all of them hold. Start the recording under ⚙ Settings → Recording &amp; backtests to backtest any model on the history. When a model is ready, tick it for <b>Live</b> under ⚙ Settings and set a coin to LIVE – it then trades with your own Polymarket account.</div>
     <div class="axbanner bottom"><img src="brand/logo.svg" alt="Axhorizon"><b>POLYMARKET DESK</b><p>Build · Test · Trade your own Polymarket models</p></div>
   </aside>
 
   <section class="pane center">
-    <div class="ph"><span class="ttl" id="chartTitle">–</span></div>
+    <div class="ph"><span class="ttl" id="chartTitle">–</span><button class="cwbtn" id="chartWin" title="Open this chart in its own window – open as many as you like, one coin each">⧉ New chart window</button></div>
     <div class="legendrow" id="legend"></div>
     <div class="chartwrap"><canvas id="chart"></canvas><div class="tip mono" id="tip"></div></div>
     <div class="below">
@@ -50,7 +51,8 @@
   </section>
 
   <aside class="pane right">
-    <div class="ph"><span>Recent fills</span><span class="dim">paper and live</span></div>
+    <button class="rpshow" id="rpShow" title="Show recent fills and events">Fills &amp; events</button>
+    <div class="ph"><span>Recent fills</span><span class="dim">paper and live</span><button class="rphide" id="rpHide" title="Hide this panel to give the chart more room">Hide ›</button></div>
     <div id="fills" class="list"></div>
     <div class="ph sub"><span>Events</span><span class="dim" id="evsum"></span></div>
     <div id="events" class="list ev"></div>
@@ -78,6 +80,7 @@
 <div class="menu" id="modeMenu" hidden></div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="chartdraw.js"></script>
 <script src="terminal.js" onerror="setTimeout(() => location.reload(), 3000)"></script>
 <script src="models.js" onerror="setTimeout(() => location.reload(), 3000)"></script>
 <script>
