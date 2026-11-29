@@ -192,7 +192,7 @@ const account = {
   async call(path, opts = {}) {
     const r = await fetch(ACCOUNT_SERVER + path, { ...opts, headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}), ...(opts.headers || {}) }, signal: AbortSignal.timeout(15000) });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401 && this.token) this.signOut('Signed out by axhorizon.se – sign in again.');
+    if (r.status === 401 && this.token) this.signOut(j.error || 'Signed out by axhorizon.se – sign in again.');
     if (!r.ok) throw new Error(j.error || `axhorizon.se answered ${r.status}`);
     return j;
   },
