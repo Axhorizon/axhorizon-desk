@@ -7,6 +7,10 @@
 * Orders are BUY fill-or-kill with a maximum price and maximum spend: they either
   fill immediately at or below the limit or not at all. Nothing rests on the book.
 * The worker never deploys wallets, sets approvals, transfers or redeems funds.
+* Chainlink prices come from Polymarket's PolyBolt stream, which needs Polymarket API credentials. They come from a
+  separate PRICE-ONLY key: a fresh address made on first use that never holds funds and never trades, kept in
+  data/price-key.dpapi (DPAPI). Only its API credentials go to the app, never the trading key's. An optional
+  Chainlink API key (Polymarket may start to require it) is kept the same way in data/chainlink-key.dpapi.
 """
 from pathlib import Path
 import os
@@ -45,8 +49,34 @@ def post_failure(e):
     return PostError(f'No response after the order was sent ({kind}) – check on Polymarket')
 
 
-KEY_FILE = Path(os.environ.get('AXH_HOME') or Path(__file__).resolve().parent) / 'data' / 'live-key.dpapi'
+DATA_DIR = Path(os.environ.get('AXH_HOME') or Path(__file__).resolve().parent) / 'data'
+KEY_FILE = DATA_DIR / 'live-key.dpapi'
+PRICE_KEY_FILE = DATA_DIR / 'price-key.dpapi'
+CHAINLINK_KEY_FILE = DATA_DIR / 'chainlink-key.dpapi'
 MIN_TICK = Decimal('0.0001')  # finest tick Polymarket supports (SDK MIN_SUPPORTED_TICK_SIZE)
+
+
+def cap_market_share_decimals():
+    """Polymarket takes a market (FOK) BUY only when the dollars have at most 2 decimals and the shares at most 4.
+    The SDK rounds the shares to the market's tick precision, which is 5–6 decimals when the tick is finer than a
+    cent (0.001 and finer, common near 0.99), so those orders were refused with "invalid amounts". Market orders
+    here round the shares to at most 4 decimals instead. The SDK floors them, so the order's price stays a hair
+    above the limit and below the next possible tick – the SDK's own protected-BUY check still applies."""
+    try:
+        from dataclasses import replace
+        import polymarket._internal.actions.orders.market as market
+        base = market.resolve_rounding_config
+        if getattr(base, 'axh_capped', False):
+            return True
+
+        def capped(tick_size):
+            c = base(tick_size)
+            return replace(c, amount=min(c.amount, 4))
+        capped.axh_capped = True
+        market.resolve_rounding_config = capped
+        return True
+    except Exception:
+        return False
 
 
 def trading_approved(state, cfg):
@@ -81,6 +111,15 @@ def _dpapi(data, protect):
         ctypes.windll.kernel32.LocalFree(out.pbData)
 
 
+def _existing_wallet_client(key, wallet):
+    from polymarket import SecureClient
+
+    class ExistingWalletClient(SecureClient):
+        def _ensure_wallet_ready(self):  # never deploy a wallet as a side effect
+            return self
+    return ExistingWalletClient.create(private_key=key, wallet=wallet)
+
+
 def address(v):
     if not isinstance(v, str) or not re.fullmatch(r'0x[0-9a-fA-F]{40}', v):
         raise SafeError('Enter the public wallet address from Polymarket (0x…).')
@@ -90,12 +129,13 @@ def address(v):
 class Worker:
     def __init__(self):
         from polymarket import PublicClient
-        self.public = PublicClient(); self.secure = None; self.wallet = None; self.checks = {}
+        self.public = PublicClient(); self.secure = None; self.wallet = None; self.checks = {}; self.price_creds = None
+        self.share_decimals_capped = cap_market_share_decimals()
 
     def ping(self, a):
         import polymarket
         return {'sdk': getattr(polymarket, '__version__', 'ok'), 'unlocked': self.secure is not None, 'wallet': self.wallet,
-                'saved_key': KEY_FILE.exists()}
+                'saved_key': KEY_FILE.exists(), 'chainlink_key': CHAINLINK_KEY_FILE.exists()}
 
     def connect(self, a):
         w = address(a['wallet'])
@@ -130,13 +170,8 @@ class Worker:
         return {'saved_key': False}
 
     def _open(self, w, key, remember):
-        from polymarket import SecureClient
-
-        class ExistingWalletClient(SecureClient):
-            def _ensure_wallet_ready(self):  # never deploy a wallet as a side effect
-                return self
         try:
-            client = ExistingWalletClient.create(private_key=key, wallet=w)
+            client = _existing_wallet_client(key, w)
         except Exception:
             key = None
             raise SafeError('Could not connect with this key. Make sure the wallet has been set up on Polymarket.') from None
@@ -151,6 +186,47 @@ class Worker:
             self.secure.close()
         self.secure = client; self.wallet = w; self.checks = {}
         return {'wallet': w, 'wallet_type': str(client.wallet_type), 'unlocked': True, 'saved_key': KEY_FILE.exists()}
+
+    def price_auth(self, a):
+        """Polymarket API credentials of the price-only key (+ the Chainlink API key if one is saved)."""
+        if self.price_creds is None or a.get('refresh'):
+            from eth_account import Account
+            if PRICE_KEY_FILE.exists():
+                key = json.loads(_dpapi(PRICE_KEY_FILE.read_bytes(), False).decode())['key']
+            else:
+                key = Account.create().key.hex()
+                PRICE_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+                PRICE_KEY_FILE.write_bytes(_dpapi(json.dumps({'key': key}).encode(), True))
+            try:
+                client = _existing_wallet_client(key, Account.from_key(key).address)
+            except Exception as e:
+                raise SafeError(f'Could not get price-stream credentials from Polymarket ({type(e).__name__})') from None
+            finally:
+                key = None
+            try:
+                cr = client.credentials
+                self.price_creds = {'apiKey': cr.key, 'secret': cr.secret, 'passphrase': cr.passphrase}
+            finally:
+                client.close()
+        out = dict(self.price_creds)
+        if CHAINLINK_KEY_FILE.exists():
+            try:
+                out['chainlink_api_key'] = _dpapi(CHAINLINK_KEY_FILE.read_bytes(), False).decode()
+            except Exception:
+                pass
+        return out
+
+    def set_chainlink_key(self, a):
+        k = str(a.get('key') or '').strip()
+        if not k:
+            if CHAINLINK_KEY_FILE.exists():
+                CHAINLINK_KEY_FILE.unlink()
+            return {'chainlink_key': False}
+        if not re.fullmatch(r'[!-~]{1,512}', k):
+            raise SafeError('That does not look like a Chainlink API key (no spaces, at most 512 characters)')
+        CHAINLINK_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CHAINLINK_KEY_FILE.write_bytes(_dpapi(k.encode(), True))
+        return {'chainlink_key': True}
 
     def lock(self, a):
         if self.secure:
@@ -244,6 +320,9 @@ class Worker:
         # fills happen at the resting ask, never above max_price. Allow exactly that rounding.
         if not (0 < gross <= stake and shares > 0 and gross / shares < limit + MIN_TICK):
             raise SafeError('Signed order exceeds the limits')
+        # Polymarket's rule for market BUYs: dollars at most 2 decimals, shares at most 4 (amounts are in millionths).
+        if int(signed.maker_amount) % 10_000 or int(signed.taker_amount) % 100:
+            raise SafeError("Order amounts outside Polymarket's rules for market orders - nothing was sent")
         if shares < Decimal(str(a['min_size'])):
             raise SafeError('Order is below the market minimum size')
         if time.time() >= float(a['deadline']):
@@ -270,7 +349,7 @@ class Worker:
         self.public.close()
 
 
-COMMANDS = ('ping', 'connect', 'unlock', 'unlock_saved', 'forget_key', 'lock', 'snapshot', 'buy', 'reconcile')
+COMMANDS = ('ping', 'connect', 'unlock', 'unlock_saved', 'forget_key', 'lock', 'snapshot', 'buy', 'reconcile', 'price_auth', 'set_chainlink_key')
 
 
 def main():

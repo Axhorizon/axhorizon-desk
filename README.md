@@ -8,7 +8,8 @@
 A desktop tool for Polymarket's 5-minute crypto Up/Down markets (BTC, ETH, SOL, XRP, DOGE, BNB, HYPE):
 build your own models, paper-trade them, backtest them on the markets the desk has recorded, and run them
 Live with your own Polymarket account. The app ships with no trading strategy of its own – only a neutral example
-model. Paper trading and backtests need no account, sign-in or key of any kind.
+model. Paper trading and backtests need no account, sign-in or key of your own: for the Chainlink price stream the
+desk makes its own price-only Polymarket API key (a fresh address that never holds funds).
 
 ![Axhorizon Polymarket Desk](docs/desk.jpg)
 
@@ -143,7 +144,8 @@ It never sends your trades, wallet or Polymarket key to Axhorizon.
 ## Network
 
 The engine runs on your PC at `127.0.0.1`. It connects to Polymarket (`clob.polymarket.com`, `gamma-api.polymarket.com`,
-`data-api.polymarket.com` and their WebSocket feeds, including Chainlink prices), Binance (`api.binance.com`,
+`data-api.polymarket.com`, the order-book WebSocket, and the PolyBolt price stream `ws-live-v2.polymarket.com` for
+Chainlink prices, opened with the price-only API key), Binance (`api.binance.com`,
 `stream.binance.com`) for price moves, and `axhorizon.se` only when you sign in to an Axhorizon account. The window
 loads its fonts from Google Fonts. Live orders are signed on your PC by `live_worker.py` with the official Polymarket SDK.
 

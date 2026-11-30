@@ -26,16 +26,19 @@ const mtag = id => `<span class="tag" style="color:${mcol(id)};border:1px solid 
 function topBar() {
   $('clock').textContent = hhmm(S.t);
   const f = S.feeds || {}, ch = [];
-  const age = Math.max(...Object.values(f.chainlink?.ages || { x: 99 }));
-  ch.push(chip('Chainlink', `${age.toFixed(1)} s`, age > 8 ? 'bad' : age > 5 ? 'warn' : ''));
+  const age = Math.max(...Object.values(f.chainlink?.ages || { x: Infinity }).map(v => v == null ? Infinity : v));   // no price yet = no data, not 0 s
+  const cl = f.chainlink || {};
+  if (cl.needsKey) ch.push(chip('Chainlink', 'needs key', 'bad', 'Polymarket now requires a Chainlink API key – Settings → Live trading → Chainlink API key'));
+  else ch.push(chip('Chainlink', Number.isFinite(age) && age < 1e5 ? `${age.toFixed(1)} s` : 'no data', !(age <= 8) ? 'bad' : age > 5 ? 'warn' : '', cl.authError ? 'No Polymarket API key for the price stream: ' + cl.authError : 'Age of the newest Chainlink price'));
   ch.push(chip('Binance', f.binance?.status || '–', f.binance?.status === 'live' ? '' : 'bad'));
+  const pc = S.clock; if (pc?.off) ch.unshift(chip('PC clock', `${pc.offset > 0 ? '+' : ''}${pc.offset.toFixed(1)} s`, 'bad', `Your PC clock is ${Math.abs(pc.offset).toFixed(1)} s ${pc.offset > 0 ? 'ahead' : 'behind'} – Windows Settings → Time & language → Date & time → Sync now`));
   const storm = EV.filter(e => /Order book connection/.test(e.message) && S.t - e.at < 3600).length;
   ch.push(chip('Order books', `${f.clob?.books ?? 0} · ${storm}/h drops`, storm > 20 ? 'bad' : storm > 5 ? 'warn' : ''));
   if (S.recording?.active) ch.push(chip('REC', `${S.recording.sizeMB ?? 0} MB`, 'rec'));
   const b = S.backtest; if (b?.status === 'running') ch.push(chip('Backtest', b.progress?.share != null ? Math.round(b.progress.share * 100) + ' %' : 'starting', 'warn'));
   $('health').innerHTML = ch.join('');
 }
-const chip = (name, val, st) => `<span class="chip ${st}" title="${esc(name)}"><i class="dot"></i>${esc(name)} <span class="mono">${esc(val)}</span></span>`;
+const chip = (name, val, st, title = name) => `<span class="chip ${st}" title="${esc(title)}"><i class="dot"></i>${esc(name)} <span class="mono">${esc(val)}</span></span>`;
 
 const phoneStatusText = ph => !ph ? '–' : ph.status === 'on' ? 'On' : ph.status === 'starting' ? 'Starting… (a few seconds)' : ph.status === 'error' ? 'Stopped' : 'Off';
 
@@ -172,6 +175,10 @@ async function buildDrawer(focus) {
       <div class="rowg"><input id="dKey" type="password" autocomplete="off" placeholder="Paste the key"><button class="btn" id="dUnlock">Unlock</button><button class="btn" id="dLock">Lock</button></div>
       <label class="chk"><input type="checkbox" id="dRemember"> Remember on this PC (unlocks by itself at start; Live stays off)</label>
       <div id="dSaved"></div>
+      <label>Chainlink API key <span class="dim">(not needed yet – only if the Chainlink chip says "needs key")</span></label>
+      <div class="note">Chainlink prices come through Polymarket. If Polymarket starts to require your own Chainlink key: create "Data Streams" credentials at app.chain.link and paste the value called Username. Saved encrypted for your Windows account.</div>
+      <div class="rowg"><input id="dCl" type="password" autocomplete="off" placeholder="Paste the Chainlink API key"><button class="btn" id="dClSave">Save</button><button class="btn" id="dClDel">Remove</button></div>
+      <div id="dClState" class="note"></div>
       <div class="note" id="dSdkNote"></div>
       <h5>2. Master switch</h5>
       <div id="dArm"></div><div id="dPause"></div>
@@ -256,6 +263,8 @@ async function buildDrawer(focus) {
     toast('Unlocking…'); const r = await liveAct('unlock', { key, remember }); if (r.ok) toast(remember ? 'Signer unlocked – key remembered on this PC' : 'Signer unlocked');
   };
   D('dLock').onclick = async () => { const r = await liveAct('lock'); if (r.ok) toast('Signer locked'); };
+  D('dClSave').onclick = async () => { const key = D('dCl').value.trim(); D('dCl').value = ''; if (!key) return toast('Paste the Chainlink API key first'); const r = await liveAct('chainlink-key', { key }); if (r.ok) toast('Chainlink API key saved – reconnecting'); };
+  D('dClDel').onclick = async () => { if (!confirm('Remove the Chainlink API key from this PC?')) return; const r = await liveAct('chainlink-key', { key: '' }); if (r.ok) toast('Chainlink API key removed'); };
   D('dLimitsSave').onclick = async () => {
     const strategies = Object.fromEntries(MODELS().map(m => [m.id, { on: D(`lp_${m.id}_on`).checked, ...Object.fromEntries(['stake', 'maxDailySpend', 'maxOpenCost', 'maxDailyLoss'].map(f => [f, D(`lp_${m.id}_${f}`).value])) }]));
     const r = await liveAct('limits', { strategies, maxDailySpend: D('lpDay').value, maxOpenCost: D('lpOpen').value, maxDailyLoss: D('lpLoss').value });
@@ -333,6 +342,7 @@ function updateDrawer() {
     D('dPause').innerHTML = pause; D('dPause').dataset.h = pause;
     if (v.paused) D('dResume').onclick = () => confirm('Have you checked on Polymarket that no order is duplicated or missing from the app?') && liveAct('resume');
   }
+  D('dClState').innerHTML = v.chainlinkKey ? '<span class="ok">Chainlink API key saved on this PC</span>' : '<span class="dim">No Chainlink API key saved</span>';
   const sk = v.savedKey ? '<span class="ok">Key remembered on this PC</span> <button class="btn" id="dForget">Forget key</button>' : '<span class="dim">No key remembered on this PC</span>';
   if (D('dSaved').dataset.h !== sk) {
     D('dSaved').innerHTML = sk; D('dSaved').dataset.h = sk;

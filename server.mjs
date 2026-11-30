@@ -21,6 +21,7 @@ import { DEFAULTS } from './lib/defaults.mjs';
 import { startPhone } from './lib/phone.mjs';
 import { Tunnel } from './lib/tunnel.mjs';
 import { saveSecret, loadSecret, dropSecret } from './lib/secret.mjs';
+import { ClockWatch } from './lib/clock.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // Where config.json and data/ live: the user's own folder when the Desk is installed (AXH_HOME, set by the
@@ -50,8 +51,13 @@ function log(level, bot, asset, message, data) {
   for (const fn of listeners) fn(e);
 }
 const models = new ModelBook(join(HOME, 'data', 'models.json'), { log });
-const chainlink = new ChainlinkFeed(), binance = new BinanceFeed(), clob = new RedundantBooks();
+// Chainlink prices need Polymarket API credentials: those of the signer process's price-only key (see live_worker.py).
+const chainlink = new ChainlinkFeed({ getAuth: refresh => live.priceAuth(refresh) }), binance = new BinanceFeed(), clob = new RedundantBooks();
 for (const f of [chainlink, binance, clob]) f.on('log', m => log('warn', 'system', null, m));
+// PC clock vs exchange time (a wrong Windows clock makes every price look stale). AXH_TEST_CLOCK_SKEW_SEC only fakes a
+// wrong clock for testing the warning.
+const pcClock = new ClockWatch({ log, pcNow: () => Date.now() / 1000 + (Number(process.env.AXH_TEST_CLOCK_SKEW_SEC) || 0) });
+pcClock.start();
 const getRound = () => round;
 const live = new LiveBroker({ root: ROOT, home: HOME, store, log, models });
 // Market recording: started and stopped by the user (Settings → Recording & backtests); records every coin on
@@ -143,7 +149,7 @@ const modelList = () => models.all().map(m => ({ id: m.id, name: m.name, color: 
 function state() {
   return {
     t: now(), boot: BOOT, ui: uiVersion(), round: { id: round.id, name: round.name, started: round.started_at, startingBalance: round.starting_balance },
-    feeds: { chainlink: chainlink.info(), binance: binance.info(), clob: clob.info(), books: { error: five.booksErr, polls: five.bookPolls }, engine: lag },
+    feeds: { chainlink: chainlink.info(), binance: binance.info(), clob: clob.info(), books: { error: five.booksErr, polls: five.bookPolls }, engine: lag }, clock: pcClock.view(),
     assets: five.view(), results: results(), models: modelList(), account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(), phone: phoneView(),
   };
 }
@@ -293,6 +299,7 @@ const server = createServer(async (req, res) => {
       if (act === 'wallet') await live.setWallet(String(b.wallet || '').trim());
       else if (act === 'unlock') { const key = String(b.key || '').trim(); b.key = null; await live.unlock(key, !!b.remember); }
       else if (act === 'forget') await live.forgetKey();
+      else if (act === 'chainlink-key') { const key = String(b.key || '').trim(); b.key = null; await live.setChainlinkKey(key); chainlink.reconnect('reconnects with the new Chainlink API key'); }
       else if (act === 'lock') { await live.lock(); stopLive('Signer locked'); }
       else if (act === 'arm') { live.arm(!!b.on); if (!b.on) stopLive('Live switched off'); }
       else if (act === 'limits') live.setLimits(b);
