@@ -6,7 +6,7 @@
 // {"progress":…} while running and {"result":…} at the end. Reads one sequential pass of the tape.
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { evaluate, carry, validate, frameSource, lookback } from '../lib/models.mjs';
+import { evaluate, carry, validate, frameSource, lookback, restState } from '../lib/models.mjs';
 import { feePerShare } from '../lib/util.mjs';
 
 const job = JSON.parse(readFileSync(process.argv[2], 'utf8'));
@@ -111,7 +111,13 @@ for (const m of models) {
     const d = day(x.t), r = (days[d] ||= { n: 0, lost: 0, pnl: 0, skipped: 0 });
     const done = taken.filter(y => day(y.t) === d);
     const settled = done.filter(y => y.start + 300 + SETTLE <= x.t).reduce((s, y) => s + y.pnl, 0);
-    if ((m.risk.dailyStopUsd && settled <= -m.risk.dailyStopUsd + 1e-9) || (m.risk.maxBuysPerDay && done.length >= m.risk.maxBuysPerDay)) { r.skipped++; continue; }
+    let stopped = false;
+    if (m.risk.dailyStopUsd && m.risk.restHours > 0) {   // stop with a rest: the same rule as live (restState)
+      const back = x.t - (m.risk.restHours + 50) * 3600;
+      const rows = taken.filter(y => y.t >= back).map(y => ({ opened_at: y.t, settled_at: y.start + 300 + SETTLE, pnl: y.pnl }));
+      stopped = !!restState(rows, m.risk.dailyStopUsd, m.risk.restHours, x.t).until;
+    } else stopped = m.risk.dailyStopUsd && settled <= -m.risk.dailyStopUsd + 1e-9;
+    if (stopped || (m.risk.maxBuysPerDay && done.length >= m.risk.maxBuysPerDay)) { r.skipped++; continue; }
     taken.push(x); r.n++; r.lost += x.won ? 0 : 1; r.pnl += x.pnl;
   }
   const n = taken.length, wins = taken.filter(x => x.won).length, cost = taken.reduce((s, x) => s + x.cost, 0), pnl = taken.reduce((s, x) => s + x.pnl, 0);

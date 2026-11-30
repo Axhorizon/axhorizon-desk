@@ -81,7 +81,8 @@
           <div class="rowg"><label>Take up to % of each level<input id="oFill" type="number" min="1" max="100" step="1" value="${Math.round(m.order.fillShare * 100)}"></label><label>Minimum $<input id="oMin" type="number" min="0" step="1" value="${m.order.minSpend}"></label></div></div>
         <div class="card"><h5>5 · Risk</h5>
           <div class="rowg"><label>Daily stop $ (0 = off)<input id="rStop" type="number" min="0" step="1" value="${m.risk.dailyStopUsd}"></label><label>Max buys a day (0 = off)<input id="rMax" type="number" min="0" step="1" value="${m.risk.maxBuysPerDay}"></label></div>
-          <div class="note">Daily stop: no new buys once today's settled result is at or below minus this amount (Stockholm day). It is set at the model's stake; in Live it follows your Live stake with the same ratio (e.g. 20 $ at a 7 $ stake → 22.86 $ at 8 $). One buy per market and model, always.</div></div>
+          <div class="rowg"><label>Rest after the stop, hours (0 = until midnight)<input id="rRest" type="number" min="0" max="72" step="1" value="${m.risk.restHours || 0}"></label><label></label></div>
+          <div class="note">Daily stop: no new buys once today's settled result is at or below minus this amount (Stockholm day). It is set at the model's stake; in Live it follows your Live stake with the same ratio (e.g. 20 $ at a 7 $ stake → 22.86 $ at 8 $). One buy per market and model, always. With a rest set, the model stops for that many hours from the moment the stop is reached (even past midnight), then counts from 0 again; the count also restarts at midnight.</div></div>
       </div>`;
   }
 
@@ -160,7 +161,7 @@
     cur.conditions = blocks.filter(el => el.dataset.path.startsWith('m.')).map(readBlock);
     cur.anyOf = (cur.anyOf || []).map((g, gi) => blocks.filter(el => el.dataset.path.startsWith('g.' + gi + '.')).map(readBlock));
     cur.order = { stake: +$('oStake').value, maxPrice: +$('oMax').value, extraCents: +$('oExtra').value, confirmSeconds: +$('oConf').value, carrySeconds: +$('eCarry').value, fillShare: +$('oFill').value / 100, minSpend: +$('oMin').value };
-    cur.risk = { dailyStopUsd: +$('rStop').value, maxBuysPerDay: +$('rMax').value };
+    cur.risk = { dailyStopUsd: +$('rStop').value, maxBuysPerDay: +$('rMax').value, restHours: +$('rRest').value };
   }
   const markDirty = () => { dirty = true; const b = $('eSave'); if (b) b.textContent = 'Save changes ●'; };
   async function save() {

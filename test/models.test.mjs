@@ -138,6 +138,40 @@ ok(threw, 'settings: out-of-range values are refused');
   ok(stopFor.call(fake, { ...ms, risk: { dailyStopUsd: 0 } }, 'live') === 0, 'daily stop: 0 stays off');
 }
 
+// ---- daily stop with a rest (risk.restHours): latched from the moment it hits, fresh count after the rest and at midnight
+{
+  const { restState, stockholmDayStart } = await import('../lib/models.mjs');
+  const { FiveMinEngine } = await import('../lib/fivemin.mjs');
+  const m0 = stockholmDayStart(Date.parse('2026-11-20T12:00:00+01:00') / 1000), H = 3600;
+  const tr = (o, s, pnl) => ({ opened_at: m0 + o, settled_at: m0 + s, pnl });
+  const day1 = [tr(1 * H, 1 * H + 480, -8), tr(1.2 * H, 1.2 * H + 480, -5)];          // −13 at 01:20 → hit
+  const hit = m0 + 1.2 * H + 480;
+  ok(restState(day1, 10, 8, m0 + 2 * H).until === hit + 8 * H, 'rest: stop at −10 hit by −13 → rests 8 h from that moment');
+  ok(restState(day1, 10, 8, m0 + 2 * H).hit === hit, 'rest: reports when it hit');
+  ok(!restState(day1, 10, 8, hit + 8 * H + 1).until, 'rest: free again after 8 h');
+  ok(restState([...day1, tr(14 * H, 14 * H + 480, -5)], 10, 8, m0 + 15 * H).sum === -5, 'rest: fresh count after the rest (old losses do not count)');
+  ok(restState([...day1, tr(1.15 * H, 1.4 * H, 3)], 10, 8, m0 + 2 * H).until === hit + 8 * H, 'rest: a later win from a buy made before the hit does not lift the stop');
+  ok(!restState(day1, 14, 8, m0 + 2 * H).until && restState(day1, 14, 8, m0 + 2 * H).sum === -13, 'rest: not hit above the stop');
+  const late = [tr(22 * H, 22 * H + 480, -13)];                                         // hit 22:08 → rests until 06:08 next day
+  ok(restState(late, 10, 8, m0 + 24.5 * H).until === m0 + 22 * H + 480 + 8 * H, 'rest: runs past midnight');
+  const span = [tr(23 * H, 23 * H + 480, -8), tr(25 * H, 25 * H + 480, -5)];            // −8 on day 1, −5 on day 2
+  ok(!restState(span, 10, 8, m0 + 26 * H).until && restState(span, 10, 8, m0 + 26 * H).sum === -5, 'rest: the count restarts at midnight');
+  const cross = [tr(23.95 * H, 24.05 * H, -10), tr(25 * H, 25 * H + 480, -5)];           // bought 23:57, settled 00:03
+  ok(!restState(cross, 10, 8, m0 + 26 * H).until, 'rest: a buy made before the count started does not count');
+  const ms = validate({ ...m, risk: { dailyStopUsd: 9, maxBuysPerDay: 0, restHours: 8 } });
+  ok(ms.risk.restHours === 8 && validate(m).risk.restHours === 0, 'rest: saved with the model, 0 by default');
+  let bad = null; try { validate({ ...m, risk: { dailyStopUsd: 10, restHours: 99 } }); } catch (e) { bad = e; }
+  ok(bad, 'rest: at most 72 h');
+  const L = FiveMinEngine.prototype.limits;
+  const eng = r => ({ today: () => ({ pnl: -13, n: 3 }), stopFor: () => 10, rest: () => r });
+  const msg = L.call(eng({ until: m0 + 9 * H, hit: m0 + H }), ms, 1, 'live');
+  ok(/^Daily stop: −10 \$ reached at \d\d:\d\d – resting 8 h until \d\d:\d\d$/.test(msg), 'rest: the coin row says until when');
+  ok(publicWait(msg) === 'Daily stop reached', 'rest: Axhorizon models show only "Daily stop reached"');
+  ok(L.call(eng({ sum: -13 }), ms, 1, 'live') === null, 'rest: no rest running → buys (the latched rest decides, not the day sum)');
+  const m12 = validate({ ...m, risk: { dailyStopUsd: 10, maxBuysPerDay: 0 } });
+  ok(/^Daily stop: -13\.00 \$ today/.test(L.call(eng({}), m12, 1, 'live')), 'no rest set: the stop works as before (until midnight)');
+}
+
 // ---- free conditions: look-backs, math, other coins, NOT, hold, any-of groups
 {
   // a round of frames for BTC: spot climbs 1 bp a second from 100.00, the price to beat is 100

@@ -78,7 +78,7 @@ A model is a set of rules – no code:
    Models saved by earlier versions (one signal against one number) load unchanged.
 4. **Order** – stake, max price, limit + cents, how long the signal must hold, share of each book level, minimum $,
    and follow-on: a signal that began inside the window may still buy up to N s after it closes while it holds unbroken on the same side.
-5. **Risk** – daily stop (no new buys once today's settled result ≤ −X $, Stockholm day, per paper / Live) and max buys a day.
+5. **Risk** – daily stop (no new buys once today's settled result ≤ −X $, Stockholm day, per paper / Live), optionally followed by a rest of N hours from the moment it is hit, and max buys a day.
 
 Models can be added, duplicated, edited, switched on/off and removed. Each model has its own paper bankroll.
 One buy per market and model. Saved in `data/models.json`. The main window shows, for the selected coin, every
