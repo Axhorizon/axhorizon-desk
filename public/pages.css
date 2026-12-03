@@ -1,0 +1,156 @@
+/* Pages (Dec 2026): Paper · Live · Backtest · Models · Account · Settings in the top bar. Same flat look as
+   models.css – one background, straight 1-px lines, fixed widths so nothing moves when values change. */
+
+/* ---- page tabs in the top bar */
+.pages { display: flex; align-self: stretch; border-right: 1px solid var(--line); flex: none; }
+.pages button { position: relative; width: 104px; display: flex; align-items: center; justify-content: center; gap: 7px; background: none; border: 0; border-left: 1px solid var(--line);
+  color: var(--dim); font: 600 11px var(--sans); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; padding: 0; }
+.pages button:hover { color: var(--text); background: #121821; }
+.pages button.on { color: #fff; box-shadow: inset 0 -2px 0 var(--info); }
+.pages button[data-page=live].on { color: var(--live); box-shadow: inset 0 -2px 0 var(--live); }
+.pages .pd { width: 6px; height: 6px; flex: none; background: transparent; }
+.pages #pdLive { background: var(--faint); }
+.pages .pd.live, .pages #pdLive.live { background: var(--live); } .pages .pd.bad, .pages #pdLive.bad { background: var(--down); }
+.pages .pd.ok { background: var(--up); } .pages .pd.info { background: var(--info); }
+.pages .pbar { position: absolute; left: 14px; right: 14px; bottom: 7px; height: 2px; background: transparent; }
+.pages .pbar i { display: block; height: 100%; width: 0; background: var(--warn); }
+.health { min-width: 0; overflow: hidden; }
+@media (max-width: 1640px) { .rclock .rl { display: none; } .rclock { gap: 8px; padding: 0 12px; } .rclock .rbar { width: 70px; } }
+@media (max-width: 1440px) { .pages button { width: 88px; letter-spacing: .06em; } }
+
+/* ---- which parts each page shows: Paper and Live use the market view, the others a full page */
+body:not([data-page=paper]):not([data-page=live]) > #modelstrip,
+body:not([data-page=paper]):not([data-page=live]) > main.grid,
+body:not([data-page=paper]):not([data-page=live]) > footer.results { display: none; }
+.page { display: none; grid-row: 2 / -1; min-height: 0; min-width: 0; flex-direction: column; background: var(--flatbg, #0d1117); }
+body[data-page=backtest] #pg-backtest, body[data-page=models] #pg-models,
+body[data-page=account] #pg-account, body[data-page=settings] #pg-settings { display: flex; }
+.pgh { flex: none; display: flex; align-items: baseline; gap: 16px; padding: 12px 18px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.pgh b { font-weight: 600; letter-spacing: .02em; }
+.pgh .dim { font-size: 12px; }
+.pgb { flex: 1; min-height: 0; overflow: auto; }
+.pgcol { min-width: 0; }
+.pgb.two { display: grid; grid-template-columns: 540px 640px; align-content: stretch; }
+.pgb.two > .pgcol { padding: 14px 22px 0; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.pgb.bt2 { display: grid; grid-template-columns: 440px minmax(0, 1fr); overflow: hidden; }
+.pgb.bt2 > .pgcol { overflow: auto; padding: 14px 20px 0; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.pgb.bt2 > .pgcol:last-child { border-right: 0; padding-bottom: 30px; }
+.pgcol > .axbanner.bottom { margin-top: auto !important; padding-left: 0; padding-right: 0; }
+
+/* models page and the backtest column reuse the old panel's styles, but in the page instead of on top of it */
+.pgb.mpanel, .pgcol.mpanel { position: static; inset: auto; z-index: auto; }
+#mpanel { display: grid; grid-template-columns: 260px minmax(0, 1fr); overflow: hidden; }
+#mpanel > .medit { border-right: 0; }
+#btMain.mpanel { display: block; }
+#btMain h4 { margin: 4px 0 8px; font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .06em; }
+#btMain .warnbox { max-width: 760px; }
+
+/* ---- forms: Live control, Paper money, Recording, Account, Settings (what the settings drawer used to have) */
+.form h4 { margin: 4px 0 10px; font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--text); }
+.form h4.gap { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); }
+.form h4 .dim { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.form h5 { margin: 14px 0 6px; font: 600 11px var(--sans); color: var(--dim); }
+.form label { display: block; color: var(--dim); font-size: 11px; margin: 8px 0 3px; }
+.form label.chk { display: flex; gap: 6px; align-items: center; }
+.form input:not([type=checkbox]) { background: var(--panel2); color: var(--text); border: 1px solid var(--line2); font: 12px var(--mono); padding: 5px 7px; width: 100%; box-sizing: border-box; }
+.form .tg input { width: 0; }
+.form input[type=checkbox] { width: auto; }
+.form .rowg { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
+.form .rowg input:not([type=checkbox]) { flex: 1; min-width: 110px; width: auto; }
+.form .btn { cursor: pointer; opacity: 1; padding: 5px 10px; text-decoration: none; }
+.form .btn[disabled] { opacity: .4; cursor: not-allowed; }
+.form .btn.primary { border-color: var(--live); color: var(--live); background: none; }
+.form .btn.danger { border-color: var(--down); color: var(--down); }
+.form .note { color: var(--dim); font-size: 11px; line-height: 1.45; margin: 4px 0; }
+.form .note a, .form a.go, .medit a, .mlist a { color: var(--info); text-decoration: none; }
+.form section { border-bottom: 1px solid var(--line); padding: 12px 0 14px; }
+.form section:last-child { border-bottom: 0; }
+.form .dt.sets td:last-child { width: 150px; }
+.form .dt.sets input[type=number], .form .dt.sets input[type=text] { width: 150px; }
+.dt.where td { padding: 6px 4px; } .dt.where td:last-child { text-align: right; white-space: nowrap; }
+.dt.amod td { padding: 7px 4px; vertical-align: middle; } .dt.amod td:last-child { width: 40px; text-align: right; }
+.mst { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px 1px 6px; border: 1px solid; font: 700 11px var(--sans); letter-spacing: .02em; white-space: nowrap; }
+.mst i { width: 6px; height: 6px; background: currentColor; }
+.mst.on { color: var(--up); border-color: #1d4d3a; } .mst.rest { color: var(--warn); border-color: #4a3d1a; } .mst.stop { color: var(--down); border-color: #5a2a2f; }
+
+/* ---- market pages: side panel with two tabs */
+.grid { grid-template-columns: 452px minmax(0, 1fr) 360px; }
+.ph.rtabs { padding: 0 6px 0 0; height: 34px; }
+.ph.rtabs .tabbar { height: 100%; }
+.rpbody { flex: 1; min-height: 0; }
+.rpbody[hidden] { display: none !important; }
+#rp-fills { display: flex; flex-direction: column; }
+.rpbody.form { overflow: auto; padding: 0 12px 24px; }
+.rpbody .kvg { grid-template-columns: 128px 1fr; }
+.rpbody .armrow { margin: 0 0 6px; }
+.lpm { padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.lpm label.chk { margin: 0 0 6px; color: var(--text); font-size: 12px; }
+.lpm .dim { font-size: 11px; }
+.lpg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.form .lpg label { margin: 0; display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; white-space: nowrap; }
+.dt.pos td:first-child { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt.bal input { width: 80px !important; }
+.livestrip.paper .ls-state { color: var(--info); }
+.livestrip .btn.danger { border-color: var(--down); color: var(--down); }
+body[data-page=live] .wl-head { color: var(--faint); }
+
+.armrow .btn { white-space: nowrap; flex: none; }
+/* the editor keeps a readable width on wide screens now that the backtest column has its own page */
+#medit > .eh, #medit > .egrid, #medit > .card { max-width: 1240px; }
+.dt.bal td:first-child { max-width: 132px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* top bar: the status chips give way first, so the clock never leaves the window */
+.top .health { flex: 1 1 0; justify-content: flex-end; }
+.top .clock { flex: none; }
+@media (max-width: 1440px) { .brand .axdesk { display: none; } }
+/* Health page: the Model health table on a page of its own, with its own Paper / Live switch */
+body[data-page=health] #pg-health { display: flex; }
+.pgh.fbar { padding: 8px 18px; gap: 10px; align-items: center; font-size: 12px; }
+#hpMode button[data-v=live].on { background: #2a210c; color: var(--live); }
+#pg-health .pgb { padding: 0; }
+/* the full monitor: one card per model, every section open; hairline grid, fixed columns so nothing moves */
+.hcards { padding: 14px 18px 40px; display: flex; flex-direction: column; gap: 14px; }
+.hc { max-width: 1580px; border: 1px solid var(--line); }
+.hc-h { display: grid; grid-template-columns: 230px 120px 440px minmax(0, 1fr); align-items: center; min-height: 58px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.hc-name .tag { font-size: 12px; padding: 2px 8px; }
+.hc-lights { display: flex; padding-left: 24px; }
+.hc-lights > span { width: 104px; display: inline-flex; align-items: center; gap: 7px; font-size: 11px; color: var(--dim); }
+.hc-k { display: grid; grid-template-columns: repeat(5, 138px); justify-content: end; }
+.hc-k > span { border-left: 1px solid var(--line); padding: 2px 0 2px 12px; }
+.hc-k b { display: block; font-size: 15px; font-weight: 500; }
+.hc-k small { display: block; font: 10px var(--sans); color: var(--dim); text-transform: uppercase; letter-spacing: .05em; margin-top: 2px; white-space: nowrap; }
+.hc-note { padding: 6px 16px; font-size: 11px; border-bottom: 1px solid var(--line); }
+.hc-b { display: grid; grid-template-columns: minmax(480px, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 1px; background: var(--line); }
+.hc-b > section { background: var(--flatbg, #0d1117); padding: 8px 16px 14px; min-width: 0; font-family: var(--sans); }
+.hc-b > section.hc-ch { grid-column: span 2; }
+.hc-b > section.hc-wide { grid-column: 1 / -1; }
+.hc-b h4 { margin: 8px 0 8px; font: 600 10px var(--sans); color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+.hc-b h4 .dim { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+.hc-b p { margin: 6px 0 0; font-size: 11px; }
+.hc-b .hl-kv + h4 { margin-top: 18px; }
+.hc-b .hl-t + .hl-t, .hc-b .hl-kv + .hl-t { margin-top: 10px; }
+.hc .hl-chart { height: 210px; }
+.hc-kf th.sel, .hc-kf td.sel { background: #121821; }
+.hc-kf th:first-child, .hc-kf td:first-child { white-space: nowrap; width: 118px; }
+.hc-kf th, .hc-kf td { padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+.hc-kf th:not(:first-child) { white-space: normal; vertical-align: bottom; }
+.hc-kf .hl-pill { width: auto; min-width: 70px; padding: 1px 6px; white-space: nowrap; letter-spacing: .03em; }
+.hc-none { padding: 30px 4px; font-size: 12px; }
+.hc-foot { max-width: 1580px; font-size: 11px; line-height: 1.6; border-top: 1px solid var(--line); padding-top: 12px; }
+.hc-foot b { color: var(--text); font-weight: 600; }
+@media (max-width: 1640px) { .hc-h { grid-template-columns: 200px 116px minmax(0, 1fr); row-gap: 8px; padding: 10px 16px; } .hc-k { grid-column: 1 / -1; justify-content: start; } .hc-k > span:first-child { border-left: 0; padding-left: 0; } }
+/* one column that never grows past the window, whatever a page holds */
+body { grid-template-columns: minmax(0, 1fr); }
+
+/* ---- every full page sits in a centred column (owner 3 Dec): header and body share one fixed width per page and
+   hairlines frame it; a window narrower than that column uses the full width exactly as before */
+.page { --pw: 1600px; --gut: max(0px, calc((100% - var(--pw)) / 2)); }
+#pg-account, #pg-settings { --pw: 1180px; }
+#pg-models { --pw: 1530px; }
+#pg-backtest { --pw: 1320px; }
+#pg-health { --pw: 1616px; }
+.page > .pgh { padding-left: calc(18px + var(--gut)); padding-right: calc(18px + var(--gut)); }
+.page > .pgb { padding-left: var(--gut); padding-right: var(--gut); }
+.page > .pgb.two, .page > .pgb.bt2, #mpanel { justify-content: safe center; }
+.page > .pgb.two > .pgcol:first-child, .page > .pgb.bt2 > .pgcol:first-child, #mpanel > .mlist { border-left: 1px solid var(--line); }
+.page > .pgb.bt2 > .pgcol:last-child, #mpanel > .medit { border-right: 1px solid var(--line); }
+#pg-health > .pgb { padding-left: var(--gut); padding-right: var(--gut); }

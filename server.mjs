@@ -1,10 +1,11 @@
 // Axhorizon Polymarket Desk – local web UI + engine for the user's own models: paper trading, backtests and Live with the
 // user's own Polymarket key (held by the separate signer process live_worker.py, never by this server's files).
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, writeFileSync, statSync, readdirSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, statSync, readdirSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join, dirname, extname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { setPriority, constants as osc } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { Store } from './lib/store.mjs';
 import { ChainlinkFeed, BinanceFeed, ASSETS } from './lib/feeds.mjs';
@@ -20,8 +21,10 @@ import { now, errText } from './lib/util.mjs';
 import { DEFAULTS } from './lib/defaults.mjs';
 import { startPhone } from './lib/phone.mjs';
 import { Tunnel } from './lib/tunnel.mjs';
+import { Relay } from './lib/relay.mjs';
 import { saveSecret, loadSecret, dropSecret } from './lib/secret.mjs';
 import { ClockWatch } from './lib/clock.mjs';
+import { Updater, appVersion } from './lib/updater.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // Where config.json and data/ live: the user's own folder when the Desk is installed (AXH_HOME, set by the
@@ -60,7 +63,7 @@ const pcClock = new ClockWatch({ log, pcNow: () => Date.now() / 1000 + (Number(p
 pcClock.start();
 const getRound = () => round;
 const live = new LiveBroker({ root: ROOT, home: HOME, store, log, models });
-// Market recording: started and stopped by the user (Settings → Recording & backtests); records every coin on
+// Market recording: started and stopped by the user (Backtest page → Recording); records every coin on
 // Watch, Paper or LIVE (coins on Off are not recorded). On at start if it was on when the app closed.
 let tape = null;
 const five = new FiveMinEngine({ store, chainlink, binance, clob, models, live, cfg: cfg5, log, getRound, tape: null });
@@ -89,11 +92,52 @@ function stopLive(why) {
   for (const a of ASSETS) if (five.st[a].mode === 'live') five.setMode(a, 'paper');
   log('warn', 'system', null, `${why}: all Live coins are back on Paper.`);
 }
-// Phone link (Settings → Phone link): a token-protected page on this PC and, on request, a Cloudflare link to it.
+// Phone link (Live page → Live control → Phone link): a token-protected page on this PC, reached from the phone through
+// the fixed Axhorizon link (m.axhorizon.se, while signed in) or, as backup, a Cloudflare quick tunnel.
 const phone = startPhone({ root: ROOT, home: HOME, port: fileCfg.phonePort || 8812, live, five, assets: ASSETS, store, models, log, stopLive });
 const tunnel = new Tunnel({ port: phone.port, log });
-const phoneView = () => { const t = tunnel.view(); return { ...t, link: t.url ? `${t.url}/m#${phone.token()}` : null }; };
-for (const sig of ['exit', 'SIGINT', 'SIGTERM']) process.on(sig, () => { try { tunnel.stop(); } catch {} if (sig !== 'exit') process.exit(0); });
+const relay = new Relay({ phonePort: phone.port, dataDir: join(HOME, 'data'), log,
+  getTicket: desk => account.call('/v1/relay', { method: 'POST', body: JSON.stringify({ desk }) }) });
+// Which way the phone reaches the Desk: the Axhorizon link whenever it works; Cloudflare when the Desk is not signed in,
+// or after the Axhorizon link has been unreachable for 30 s – and off again once the Axhorizon link has been back 30 s.
+// The phone link stays on across restarts (data/phone-on.txt) so a bookmarked link keeps working; Live itself is
+// always off after a restart, as before.
+const PHONE_ON = join(HOME, 'data', 'phone-on.txt');
+const phoneLink = {
+  want: existsSync(PHONE_ON), down: 0, cfTry: 0,
+  start() { this.want = true; writeFileSync(PHONE_ON, '1'); this.tick(); },
+  stop() { this.want = false; try { unlinkSync(PHONE_ON); } catch {} relay.stop(); tunnel.stop(); this.down = 0; },
+  tick() {
+    if (!this.want) return;
+    const signedIn = account.status === 'signed-in' && !!account.token;
+    if (signedIn) relay.start(); else if (relay.on) { relay.stop(); relay.reset(); }
+    const now = Date.now();
+    if (relay.status === 'on') {
+      this.down = 0;
+      if (tunnel.status !== 'off' && now - relay.since * 1000 > 30000) { tunnel.stop(); log('info', 'system', null, 'Phone link: the Axhorizon link is back – the Cloudflare backup is off.'); }
+      return;
+    }
+    if (!this.down) this.down = now;
+    if ((!signedIn || now - this.down > 30000) && !tunnel.proc && now - this.cfTry > 60000 && tunnel.available()) {
+      this.cfTry = now; tunnel.start();
+      log('info', 'system', null, signedIn ? 'Phone link: the Axhorizon link cannot be reached – using the Cloudflare backup.' : 'Phone link: using a Cloudflare link – sign in to Axhorizon for your fixed link.');
+    }
+  },
+};
+setInterval(() => phoneLink.tick(), 5000);
+const phoneView = () => {
+  const r = relay.view(), t = tunnel.view(), tok = phone.token();
+  const via = r.status === 'on' && r.url ? 'axhorizon' : t.url ? 'cloudflare' : null;
+  const link = via === 'axhorizon' ? `${r.url}/m#${tok}` : via ? `${t.url}/m#${tok}` : null;
+  const status = !phoneLink.want ? 'off' : link ? 'on' : r.status === 'error' && t.status === 'error' ? 'error' : 'starting';
+  return { status, via, link, error: via === 'axhorizon' ? null : r.error || t.error, relay: r.status, backup: t.status, available: t.available };
+};
+for (const sig of ['exit', 'SIGINT', 'SIGTERM']) process.on(sig, () => { try { tunnel.stop(); relay.stop(); } catch {} if (sig !== 'exit') process.exit(0); });
+// Updates (Settings page → Updates): check GitHub for a newer release; install only when the user presses Update.
+const updater = new Updater({ version: appVersion(ROOT), root: ROOT, home: HOME, feed: fileCfg.updateFeed || process.env.AXH_UPDATE_FEED, log,
+  canStart: () => live.pending ? 'A Live order is being placed – try again in a few seconds' : live.uncertain.length ? 'A Live order is still waiting for an answer from Polymarket – try again shortly' : null,
+  beforeInstall: v => { if (live.armed) { live.arm(false); stopLive(`Live switched off for the update to ${v}`); } } });
+updater.start();
 // After an automatic restart (every unanswered order confirmed NOT filled) the coins that were in Live go back to Live.
 live.onAutoResume = coins => { const list = coins.filter(a => ASSETS.includes(a)); for (const a of (list.length ? list : ASSETS)) five.setMode(a, 'live'); };
 log('info', 'system', null, `Desk started. Round "${round.name}". Models switched on: ${models.enabled().map(m => m.name).join(', ') || 'none'}.`);
@@ -145,12 +189,14 @@ function uiVersion() {
   let v = 0; try { for (const f of readdirSync(join(ROOT, 'public'))) v = Math.max(v, statSync(join(ROOT, 'public', f)).mtimeMs); } catch {}
   uiVer = { at: Date.now(), v }; return v;
 }
-const modelList = () => models.all().map(m => ({ id: m.id, name: m.name, color: m.color, enabled: m.enabled, locked: !!m.locked, window: m.locked ? null : m.window }));
+const modelList = () => models.all().map(m => ({ id: m.id, name: m.name, color: m.color, enabled: m.enabled, locked: !!m.locked, window: m.locked ? null : m.window, status: modelStatus(m) }));
+const marketTable = () => { try { return five.activityTable(); } catch { return null; } };   // chart header: market average over 1–24 h
+const modelStatus = m => { try { return five.status(m); } catch { return null; } };   // a status problem never stops the state
 function state() {
   return {
     t: now(), boot: BOOT, ui: uiVersion(), round: { id: round.id, name: round.name, started: round.started_at, startingBalance: round.starting_balance },
     feeds: { chainlink: chainlink.info(), binance: binance.info(), clob: clob.info(), books: { error: five.booksErr, polls: five.bookPolls }, engine: lag }, clock: pcClock.view(),
-    assets: five.view(), results: results(), models: modelList(), account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(), phone: phoneView(),
+    assets: five.view(), market: { activity: marketTable() }, results: results(), models: modelList(), account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(), phone: phoneView(), update: { ...updater.view(), notes: undefined },
   };
 }
 
@@ -161,7 +207,7 @@ const bt = {
   start(list, { from, to } = {}) {
     if (this.proc) throw new Error('A backtest is already running');
     const tapeFile = abs(fileCfg.backtestTape), db = abs(fileCfg.backtestDb);
-    if (!existsSync(tapeFile)) throw new Error('No recording in that file yet – start the recording under ⚙ Settings → Recording & backtests');
+    if (!existsSync(tapeFile)) throw new Error('No recording in that file yet – start the recording on the Backtest page');
     const jobFile = join(HOME, 'data', 'backtest-job.json');
     writeFileSync(jobFile, JSON.stringify({ models: list, tape: tapeFile, db, from, to }));
     Object.assign(this, { status: 'running', progress: null, result: null, error: null, started: now(), ids: list.map(m => m.id) });
@@ -178,6 +224,38 @@ const bt = {
   },
   stop() { if (this.proc) { this.status = 'stopped'; this.proc.kill(); this.proc = null; } },
 };
+
+// --------------------------------------------------------------- model health (separate read-only process)
+// tools/health.mjs compares what each model really bought (paper and Live) with the backtest on the recording and
+// writes data/health.json. It runs at low priority every 15 minutes and on Refresh; it opens the databases read-only
+// and has no access to Live. The models go to it on stdin, so locked models are never written to disk.
+const health = {
+  proc: null, at: null, error: null, started: null, lastSeconds: null,
+  file: join(HOME, 'data', 'health.json'),
+  view() { return { running: !!this.proc, started: this.started, error: this.error, lastSeconds: this.lastSeconds }; },
+  run() {
+    if (this.proc) return false;
+    const list = models.all().filter(m => m.enabled !== false);
+    const tapeFile = abs(fileCfg.backtestTape);
+    const job = { models: list, db: abs(fileCfg.backtestDb), tape: existsSync(tapeFile) ? tapeFile : null, cache: join(HOME, 'data', 'health-cache.json'), out: this.file,
+      liveLoss: Object.fromEntries(Object.entries(live.limits?.strategies || {}).map(([id, v]) => [id, v.maxDailyLoss ?? null])) };
+    this.started = now(); this.error = null;
+    const p = spawn(process.execPath, [join(ROOT, 'tools', 'health.mjs')], { cwd: ROOT, windowsHide: true });
+    try { setPriority(p.pid, osc.priority.PRIORITY_BELOW_NORMAL); } catch {}
+    this.proc = p; let out = '', err = '';
+    p.stdout.on('data', c => { out += c; }); p.stderr.on('data', c => { err += c; });
+    p.stdin.end(JSON.stringify(job));
+    p.on('exit', code => {
+      this.proc = null;
+      if (code === 0) { try { this.lastSeconds = JSON.parse(out.trim().split('\n').pop()).seconds; } catch {} }
+      else { this.error = (err.trim().split('\n').pop() || `exit code ${code}`).slice(0, 300); log('warn', 'system', null, 'Model health not updated: ' + this.error); }
+    });
+    return true;
+  },
+  read() { try { return JSON.parse(readFileSync(this.file, 'utf8')); } catch { return null; } },
+};
+setTimeout(() => health.run(), 90000);
+setInterval(() => health.run(), 900000);
 
 // --------------------------------------------------------------- Axhorizon account (axhorizon.se)
 // Sign in with the same e-mail and password as on axhorizon.se. A strategy key issued by the site (valid for a set
@@ -196,7 +274,8 @@ const account = {
   email: null, token: null, status: 'signed-out', message: null, timer: null, keyExpires: null, remembered: false,
   view() { return { email: this.email, status: this.status, message: this.message, server: true, models: (models.remote || []).length, keyExpires: this.keyExpires, remembered: this.remembered }; },
   async call(path, opts = {}) {
-    const r = await fetch(ACCOUNT_SERVER + path, { ...opts, headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}), ...(opts.headers || {}) }, signal: AbortSignal.timeout(15000) });
+    // X-Desk-Version lets the service leave out rule signals this version does not know yet.
+    const r = await fetch(ACCOUNT_SERVER + path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Desk-Version': appVersion(ROOT), ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}), ...(opts.headers || {}) }, signal: AbortSignal.timeout(15000) });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401 && this.token) this.signOut(j.error || 'Signed out by axhorizon.se – sign in again.');
     if (!r.ok) throw new Error(j.error || `axhorizon.se answered ${r.status}`);
@@ -205,7 +284,7 @@ const account = {
   describe(n) {
     if (!this.keyExpires) return 'Signed in. Enter a strategy key to unlock Axhorizon models.';
     const until = new Date(this.keyExpires * 1000).toISOString().slice(0, 10);
-    return `${n} Axhorizon model${n === 1 ? '' : 's'} loaded – switch them on in Models & backtest. Key valid until ${until}.`;
+    return `${n} Axhorizon model${n === 1 ? '' : 's'} loaded – switch them on on the Account or Models page. Key valid until ${until}.`;
   },
   async loadModels() {
     const had = (models.remote || []).length;
@@ -221,7 +300,7 @@ const account = {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter the e-mail address of your Axhorizon account');
     if (!password) throw new Error('Enter your password (the same as on axhorizon.se)');
     const j = await this.call('/v1/session', { method: 'POST', body: JSON.stringify({ email, password }) });
-    this.token = j.token; this.email = email; this.status = 'signed-in';
+    this.token = j.token; this.email = email; this.status = 'signed-in'; this.phoneSent = undefined; relay.reset();
     const n = await this.loadModels();
     log('info', 'system', null, `Signed in to Axhorizon as ${email}` + (n ? `: ${n} model(s) loaded (kept in memory only).` : '.'));
     this.refresh();
@@ -249,7 +328,22 @@ const account = {
     const n = await this.loadModels();
     log('info', 'system', null, `Strategy key accepted: ${n} Axhorizon model(s) loaded (kept in memory only).`);
   },
+  // Mobile desk on axhorizon.se: while signed in, the Desk tells the site its current phone link (the fixed Axhorizon
+  // link, or the Cloudflare backup, + secret), so Account → Mobile desk on the site opens this Desk's phone page. Sent when the link changes and every
+  // 15 min; null when the phone link is off. The phone page itself talks to this PC directly, never through the site.
+  phoneSent: undefined, phoneAt: 0,
+  async syncPhone() {
+    if (!this.token || this.status !== 'signed-in') return;
+    const link = phoneView().link || null;
+    if (link === this.phoneSent && Date.now() - this.phoneAt < 900000) return;
+    this.phoneSent = link; this.phoneAt = Date.now();
+    try { await this.call('/v1/phone', { method: 'POST', body: JSON.stringify({ link }) }); }
+    catch (e) { if (this.token && !/answered 404|Unknown request/.test(e.message)) log('warn', 'system', null, 'The phone link could not be sent to axhorizon.se: ' + errText(e)); }
+  },
   signOut(message = null) {
+    // A sign-out from this Desk also takes its phone link off the site (the request is built before the token goes).
+    if (message == null && this.token && this.phoneSent) this.call('/v1/phone', { method: 'POST', body: JSON.stringify({ link: null }) }).catch(() => {});
+    this.phoneSent = undefined;
     clearInterval(this.timer); this.email = null; this.token = null; this.status = 'signed-out'; this.message = message; this.keyExpires = null;
     dropSecret(ACCOUNT_FILE); this.remembered = false;
     models.setRemote([]); statCache.at = 0; log('info', 'system', null, 'Signed out of Axhorizon – Axhorizon models removed.');
@@ -323,14 +417,14 @@ const server = createServer(async (req, res) => {
     }
     // ---- recording
     // ---- phone link
-    if (req.method === 'POST' && p === '/api/phone/start') { tunnel.start(); return send(res, 200, { ok: true, phone: phoneView() }); }
-    if (req.method === 'POST' && p === '/api/phone/stop') { tunnel.stop(); return send(res, 200, { ok: true, phone: phoneView() }); }
+    if (req.method === 'POST' && p === '/api/phone/start') { phoneLink.start(); return send(res, 200, { ok: true, phone: phoneView() }); }
+    if (req.method === 'POST' && p === '/api/phone/stop') { phoneLink.stop(); return send(res, 200, { ok: true, phone: phoneView() }); }
     if (req.method === 'POST' && p === '/api/phone/renew') { phone.renew(); return send(res, 200, { ok: true, phone: phoneView() }); }
     if (req.method === 'POST' && p === '/api/recording') { const b = await body(req); if (b.on) recorder.start(); else recorder.stop(); return send(res, 200, { ok: true, recording: recorder.view() }); }
     // ---- models
     if (req.method === 'GET' && p === '/api/models') return send(res, 200, { models: models.list, member: (models.remote || []).map(m => ({ id: m.id, name: m.name, color: m.color, enabled: m.enabled, locked: true })), signals: SIGNALS, sides: SIDES, ops: OPS, fns: FNS, math: MATH, coins: COINS, limits: LIMITS, blank: blankModel(models.list.length + 1) });
     if (req.method === 'POST' && p === '/api/models') { const m = models.upsert(await body(req)); statCache.at = 0; return send(res, 200, { ok: true, model: m }); }
-    if (req.method === 'POST' && p === '/api/models/delete') { const { id } = await body(req); if (live.liveProfiles().includes(String(id))) return send(res, 400, { error: 'Switch the model off for Live first (Settings → Live trading)' }); models.remove(String(id)); statCache.at = 0; return send(res, 200, { ok: true }); }
+    if (req.method === 'POST' && p === '/api/models/delete') { const { id } = await body(req); if (live.liveProfiles().includes(String(id))) return send(res, 400, { error: 'Switch the model off for Live first (Live → Live control → Models on Live)' }); models.remove(String(id)); statCache.at = 0; return send(res, 200, { ok: true }); }
     // ---- backtest
     if (req.method === 'GET' && p === '/api/backtest') return send(res, 200, { ...bt.view(), result: bt.result });
     if (req.method === 'POST' && p === '/api/backtest') {
@@ -341,6 +435,16 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (req.method === 'POST' && p === '/api/backtest/stop') { bt.stop(); return send(res, 200, { ok: true }); }
+    // ---- model health (read-only statistics)
+    if (req.method === 'GET' && p === '/api/health') {
+      const d = health.read(), ids = new Set(models.all().map(m => m.id));
+      if (d) for (const k of Object.keys(d.modes || {})) d.modes[k] = d.modes[k].filter(m => ids.has(m.id));
+      return send(res, 200, { ...health.view(), data: d });
+    }
+    if (req.method === 'GET' && p === '/api/update') return send(res, 200, updater.view());
+    if (req.method === 'POST' && p === '/api/update/check') return send(res, 200, await updater.check());
+    if (req.method === 'POST' && p === '/api/update/install') { updater.update().catch(e => log('warn', 'system', null, 'Update not installed: ' + errText(e))); await new Promise(z => setTimeout(z, 300)); return send(res, 200, updater.view()); }
+    if (req.method === 'POST' && p === '/api/health/refresh') return send(res, 200, { ok: true, started: health.run() });
     // ---- Axhorizon account (sign-in + strategy key)
     if (req.method === 'POST' && p === '/api/account/signin') { const b = await body(req); await account.signIn(b.email, b.password, b.remember !== false); return send(res, 200, { ok: true, account: account.view() }); }
     if (req.method === 'POST' && p === '/api/account/unlock') { const b = await body(req); await account.unlock(b.key); return send(res, 200, { ok: true, account: account.view() }); }
@@ -379,3 +483,4 @@ const server = createServer(async (req, res) => {
 });
 server.listen(fileCfg.port, '127.0.0.1', () => console.log(`Axhorizon Polymarket Desk on http://localhost:${fileCfg.port}`));
 account.restore().catch(e => log('warn', 'system', null, 'Remembered sign-in: ' + errText(e)));
+setInterval(() => account.syncPhone(), 10000);   // phone link → axhorizon.se (Account → Mobile desk)

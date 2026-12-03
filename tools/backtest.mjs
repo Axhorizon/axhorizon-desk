@@ -6,10 +6,11 @@
 // {"progress":…} while running and {"result":…} at the end. Reads one sequential pass of the tape.
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { evaluate, carry, validate, frameSource, lookback, restState } from '../lib/models.mjs';
+import { evaluate, carry, validate, frameSource, lookback, restState, marketActivity, ASSETS } from '../lib/models.mjs';
 import { feePerShare } from '../lib/util.mjs';
 
-const job = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+// The job comes from a file, or from stdin when the path is '-' (Model health passes locked models that way, never via disk).
+const job = JSON.parse(readFileSync(process.argv[2] === '-' ? 0 : process.argv[2], 'utf8'));
 const models = job.models.map(validate);
 const out = x => process.stdout.write(JSON.stringify(x) + '\n');
 const SETTLE = 180, LATENCY = 0.8, MAX_ATTEMPTS = 3;
@@ -66,6 +67,9 @@ const kAt = t => { for (let s0 = Math.floor(t / 300) * 300, i = 0; i < 6; i++, s
 const btcMove12h = t => { const a = kAt(t), b = kAt(t - 43200); return a && b ? (a / b - 1) * 100 : null; };
 // Openings per coin and round, for "last round's move" (official, else our own; the recording fills gaps).
 const kMap = new Map(desk.prepare("SELECT asset, start, COALESCE(price_to_beat, own_opening) k FROM markets WHERE kind='5m'").all().filter(r => r.k).map(r => [r.asset + '|' + r.start, r.k]));
+// Market activity of the last 3 h at each round start (same calculation as live), once per round.
+const actCache = new Map();
+const activityAt = start => { if (!actCache.has(start)) actCache.set(start, marketActivity((a, s) => kMap.get(a + '|' + s) ?? null, ASSETS, start)); return actCache.get(start); };
 // Rows needed per round: the longest window start plus the longest look-back (inside the round), down to the last entry.
 const HI = Math.min(300, Math.max(...models.map(m => m.window.from + lookback(m)))) + 15, LO = Math.min(...models.map(m => m.window.to - (m.order.carrySeconds || 0))) - 2;
 const from = job.from || 0, to = job.to || 1e12;
@@ -75,7 +79,9 @@ let markets = 0, rowsN = 0; const t0 = Date.now();
 function frames(asset, start, rows) {
   rows.sort((x, y) => x.t - y.t);
   const prevK = kMap.get(asset + '|' + (start - 300)) ?? null, out = [];
-  for (const r of rows) { if (r.k && !kMap.has(asset + '|' + start)) kMap.set(asset + '|' + start, r.k); if (r.wait || !r.book) continue; const d = snap(r); d.rate = r.rate; d.prevK = prevK; d.btcMove12h = btcMove12h(r.t); out.push(d); }
+  for (const r of rows) { if (r.k && !kMap.has(asset + '|' + start)) kMap.set(asset + '|' + start, r.k); }
+  const act = activityAt(start);
+  for (const r of rows) { if (r.wait || !r.book) continue; const d = snap(r); d.rate = r.rate; d.prevK = prevK; d.btcMove12h = btcMove12h(r.t); d.activity3h = act; out.push(d); }
   for (let i = 0, j = 0; i < out.length; i++) { const want = out[i].t - 10; while (j + 1 < i && out[j + 1].t <= want) j++; out[i].cl10 = out[j] && out[j].t <= want && want - out[j].t < 2 ? out[j].cl : null; }
   return { frames: out, rate: rows[0]?.rate ?? 0.07, tick: rows[0]?.tick ?? 0.01, n: rows.length,
     idx(t) { let lo = 0, hi = out.length - 1, best = -1; while (lo <= hi) { const k = (lo + hi) >> 1; if (out[k].t <= t + 1e-9) { best = k; lo = k + 1; } else hi = k - 1; } return best; } };
@@ -93,7 +99,15 @@ function finish(start) {
   }
 }
 const span = desk.prepare("SELECT MIN(start) a, MAX(start) b FROM markets WHERE kind='5m'").get();
-for (const r of tape.prepare('SELECT * FROM tape WHERE rem <= ? AND rem >= ?').iterate(HI, LO)) {
+// Start at the first recorded row a few minutes before job.from (rows are written in time order), not at the top of the file.
+let row0 = 0;
+if (from) {
+  const at = tape.prepare('SELECT rowid id, t FROM tape WHERE rowid >= ? ORDER BY rowid LIMIT 1'), want = from - 400;
+  let lo = tape.prepare('SELECT MIN(rowid) a FROM tape').get().a ?? 0, hi = tape.prepare('SELECT MAX(rowid) b FROM tape').get().b ?? 0;
+  while (lo < hi) { const mid = Math.floor((lo + hi) / 2), r = at.get(mid); if (!r || r.t >= want) hi = mid; else lo = mid + 1; }
+  row0 = lo;
+}
+for (const r of tape.prepare('SELECT * FROM tape WHERE rowid >= ? AND rem <= ? AND rem >= ?').iterate(row0, HI, LO)) {
   let g = buf.get(r.start); if (!g) buf.set(r.start, g = new Map());
   let l = g.get(r.asset); if (!l) g.set(r.asset, l = []); l.push(r);
   if (++rowsN % 200000 === 0) {
@@ -127,5 +141,7 @@ for (const m of models) {
     daysPlus: dv.filter(x => x.pnl > 0).length, daysTraded: dv.filter(x => x.n).length, worstDay: dv.length ? Math.min(...dv.map(x => x.pnl)) : 0, maxDrawdown: dd,
     days: Object.entries(days).sort().map(([d, x]) => ({ day: d, ...x })),
     last: taken.slice(-300).reverse().map(x => ({ ...x, cost: +x.cost.toFixed(2), shares: +x.shares.toFixed(2), avg: +x.avg.toFixed(3), pnl: +x.pnl.toFixed(2) })) };
+  // Model health: every confirmed, filled signal before any stop – prices and outcomes only, never the model's rules.
+  if (job.candidates) result.models[m.id].cand = list.map(x => ({ asset: x.asset, start: x.start, t: +x.t.toFixed(3), side: x.side, ask: x.ask, avg: +x.avg.toFixed(4), cost: +x.cost.toFixed(4), pnl: +x.pnl.toFixed(4), won: x.won }));
 }
 out({ result });

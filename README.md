@@ -20,7 +20,9 @@ desk makes its own price-only Polymarket API key (a fresh address that never hol
 - **Paper first** – every switched-on model trades on its own paper bankroll, side by side.
 - **Backtests on real order books** – the desk records the books and prices it watches; backtests replay them through the same rules the live engine uses.
 - **Live from your own wallet** – official Polymarket SDK, key encrypted on your PC, per-model stakes, daily spend and loss limits, automatic pause when orders get no answer.
-- **Phone link** – follow the desk and switch Live on or off from your phone.
+- **Health page** – a read-only check of each model: live against its own backtest on the same rounds, edge with a 90 % interval, execution and drawdown, with simple lights.
+- **Updates from inside the Desk** – a new release installs with one click and the Desk starts again on it; your settings, recordings, models and results stay.
+- **Phone link** – follow the desk and switch Live on or off from your phone, on a fixed m.axhorizon.se link.
 
 Website: https://axhorizon.se · Community: https://discord.gg/GcMbDjgXe7
 
@@ -36,12 +38,12 @@ Everything the Desk needs ships with it (its own Node.js and, for Live, Python w
 Settings, recordings and results are kept in `%APPDATA%\Axhorizon Desk`. The installer is not code-signed yet, so
 Windows may show "Windows protected your PC" the first time: choose *More info → Run anyway*.
 
-On first start nothing is recorded yet: start the recording under ⚙ Settings → *Recording & backtests* and let it run
+On first start nothing is recorded yet: start the recording on the **Backtest** page and let it run
 for a while before you backtest. Paper trading works at once.
 
 ## Run from source
 
-`START-DESK.bat` (or `npm start`) opens the app; the engine runs at http://127.0.0.1:8810 (Settings → Local port).
+`START-DESK.bat` (or `npm start`) opens the app; the engine runs at http://127.0.0.1:8810 (Settings page → Local port).
 Needs Node.js 24+ (`npm install` first). For Live, run `INSTALL-LIVE-SDK.bat` once (Python 3.12; installs the official
 Polymarket SDK into `.trading-lib`, pinned in `live-sdk.lock.txt`). From source, settings and data stay in the app folder.
 
@@ -50,7 +52,23 @@ Polymarket SDK into `.trading-lib`, pinned in `live-sdk.lock.txt`). From source,
 `npm run dist` (electron-builder, NSIS). Before building, put a Node.js 24 `node.exe` in `build-extra/runtime/`, the
 Python 3.12 embeddable package (amd64) in `build-extra/python/`, and install the SDK into `.trading-lib` as above.
 
-## Models (◧ Models & backtest)
+## Pages
+
+The top bar has seven pages, each with its own settings:
+
+- **Paper** – the markets, the chart and rule checks for the selected coin, every switched-on model's paper results,
+  paper trades, results and model health. Side panel: *Fills & events* and *Paper money* (balances, new round, start
+  balance, paper fills).
+- **Live** – the same market view with only Live in it: wallet cash, live results, the coins on LIVE, live trades,
+  results and model health. Side panel: *Live control* (master switch, models on Live with stakes and limits, the
+  Polymarket account, wallet and signer, phone link) and *Fills & events*.
+- **Backtest** – the recording and its settings, and backtests.
+- **Models** – the model builder.
+- **Health** – each model's paper or live buys against its own backtest (also a tab under Paper and Live).
+- **Account** – Axhorizon sign-in, strategy key and Axhorizon's models.
+- **Settings** – updates and the settings every page shares (market data, ports).
+
+## Models (Models page)
 
 A model is a set of rules – no code:
 
@@ -87,7 +105,7 @@ switched-on model's conditions with the live value and ✓ / ✕ (any-of groups 
 
 ## Backtest
 
-⚙ Settings → *Recording & backtests*: **Start / Stop recording**, the file to record to, samples a second, days kept,
+Backtest page → *Recording*: **Start / Stop recording**, the file to record to, samples a second, days kept,
 and which recording (and outcomes database) backtests read. It records every coin on Watch, Paper or LIVE – coins on
 Off are not recorded – and stays on across restarts until it is stopped. A REC chip in the top bar shows it is running.
 A backtest runs the chosen models over that recording with exactly the live rules: the same conditions (with the same
@@ -97,7 +115,7 @@ share of each level), the official outcomes, daily stop and max buys. It runs in
 
 ## Live
 
-⚙ Settings → *Live trading*: wallet address, private key (held only by the signer process `live_worker.py`;
+Live page → *Live control*: wallet address, private key (held only by the signer process `live_worker.py`;
 remembered encrypted with Windows DPAPI only if ticked), master switch, and per model: Live on/off, stake, spend a
 day, open exposure and loss stop, plus totals for all models. A coin set to **LIVE** (coin menu) places real
 fill-or-kill orders for the models ticked for Live; the other switched-on models keep trading paper on the coin.
@@ -106,29 +124,62 @@ restart, a pause after 3 orders in a row without an answer – lifted automatica
 Polymarket confirms none of them filled; a found fill keeps the pause until it is checked by hand.
 The stake must cover Polymarket's minimum of 5 shares at the model's max price.
 
+## Health
+
+The **Health** page compares what each switched-on model did (paper or Live) with what the backtest
+would have done on the same recorded rounds: buys, win rate, average price, edge (win rate minus average price) with a
+90 % interval that treats each 5-minute round as one event, profit factor, max drawdown, and the buys only one side
+took (with the reason, e.g. a fill-or-kill miss or a stop). Four lights sum it up: edge, drift from the backtest,
+execution and drawdown. Windows: 24 h, 7 days, 30 days or since the model's rules last changed. It runs as a separate
+low-priority process every 15 minutes (or on **Refresh**), only reads the desk's data and cannot place orders or
+change models. Every model gets a full card: key figures for each window side by side, the model against its backtest
+on the same buys, edge by price paid, where model and backtest differ and why, execution, losses in the same round
+and one row per day.
+
+## Trades list
+
+Drag the top edge of the bottom pane to make the trades list taller (double-click resets it). An unsettled buy shows
+**Open** while its 5-minute round runs and **Awaiting result** once the round has ended and Polymarket has not settled
+it yet; the header shows how many of each and their stakes.
+
+## Updates
+
+The Desk checks GitHub for a newer release when it starts and every 6 hours. When there is one, an **Update** chip shows in
+the top bar and the Settings page → *Updates* offers **Update to x.y.z**. It downloads the installer, checks it against the
+SHA-256 published with the release (and refuses it if they differ), switches Live off, closes the Desk, installs over
+the same folder and starts the Desk again – about a minute. It never updates on its own, and not while a Live order is
+being placed. Settings, recordings, models, results and logs live in `%APPDATA%\Axhorizon Desk` and are kept. Switch
+Live on again afterwards.
+
 ## Chart windows
 
 **⧉ New chart window** in the chart's header opens the round chart in a window of its own: coin buttons (or keys 1–7),
 Round / 15 min / 30 min, the price, price to beat, distance in bps, time left, Up / Down asks and the round. Open as
-many as you like – one per coin, side by side or on another screen. The Fills & events pane on the right can be
+many as you like – one per coin, side by side or on another screen. The side panel on the right can be
 hidden (**Hide ›**) to give the desk's own chart more room; the choice is remembered on this PC.
 
 ## Phone link
 
-⚙ Settings → *Phone link* → **Create phone link** starts a Cloudflare quick tunnel (cloudflared ships with the
-installer; no Cloudflare account needed) to a small page on this PC: wallet cash, today's live trades and Live on/off.
-The link carries a secret token; **New secret** makes old links stop working. The page itself listens on 127.0.0.1 only.
+Live page → *Live control* → *Phone link* → **Create phone link** opens a small page on this PC to your phone: wallet
+cash, today's live trades and Live on/off. Signed in to Axhorizon, the link is fixed – `https://m.axhorizon.se/<id>/m#…`
+– and stays the same across restarts, so it can be bookmarked once; it also shows on axhorizon.se → Account → Mobile
+desk. The Desk reaches the Axhorizon relay with outbound HTTPS only (nothing is opened on this PC) and answers the phone
+page's requests itself. Not signed in, or while the Axhorizon link cannot be reached for 30 s, the Desk uses a
+Cloudflare quick tunnel as backup (cloudflared ships with the installer; no Cloudflare account needed) and switches back
+once the Axhorizon link has worked again for 30 s. The phone link stays on after a restart until it is switched off;
+Live itself is always off after a restart. The link carries a secret token, checked by the Desk on every request;
+**New secret** makes old links stop working. The page itself listens on 127.0.0.1 only.
 
 ## Settings
 
-Every setting is in ⚙ Settings → *All settings* (saved to `config.json`): start balance, volatility window and
-floors, Binance move window, data age limits, opening price, paper fill delay and attempts, recording on/off,
-port (the recording settings are in their own card). Most apply at once; the ones marked
-(restart) at the next start.
+Settings are saved to `config.json` and shown on the page they belong to: start balance and paper fills under
+Paper → *Paper money*, the recording under Backtest, and the shared ones (volatility window and floors, Binance move
+window, data age limits, opening price, ports) on the Settings page. Most apply at once; the ones marked (restart) at
+the next start.
 
 ## Axhorizon account
 
-⚙ Settings → *Axhorizon account*: sign in with an Axhorizon account (the same e-mail and password as on
+Account page: sign in with an Axhorizon account (the same e-mail and password as on
 axhorizon.se). A strategy key issued by Axhorizon, valid for a set time, unlocks Axhorizon's own models for the account;
 it is entered once and checked by axhorizon.se. The models then run like your own models (paper and Live). They are
 kept in memory only – never written to `models.json` or anywhere else on the PC, never shown as rules, never
@@ -161,8 +212,11 @@ Header logo, banner and favicon: `public/brand/`. App icon (window, tray, shortc
 - `lib/live.mjs` + `live_worker.py` – Live broker and the separate signer process
 - `lib/settings.mjs` – the settings catalogue
 - `tools/backtest.mjs` – the backtest (child process)
+- `lib/updater.mjs` – update check, download, SHA-256 check and the hand-over to the installer
+- `tools/health.mjs` – the read-only model health check (child process, writes `data/health.json`)
+- `public/health.js` – the Health page
 - `server.mjs` – HTTP API (`/api/models`, `/api/backtest`, `/api/live/*`, `/api/settings`, `/api/account/*`, …) and settlement
-- `public/terminal.js` – main window and Settings; `public/models.js` – Models & backtest panel
+- `public/terminal.js` – the pages and their settings; `public/models.js` – Models page and backtests; `public/pages.css` – page layout
 - `test/models.test.mjs` – `npm test`
 
 ## License

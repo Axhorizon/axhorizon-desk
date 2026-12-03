@@ -10,32 +10,40 @@
 <link rel="icon" href="brand/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="terminal.css">
 <link rel="stylesheet" href="models.css">
+<link rel="stylesheet" href="pages.css">
 </head>
-<body>
+<body data-page="paper">
 <header class="top">
   <div class="brand"><img class="axlogo" src="brand/logo.svg" alt="Axhorizon"><span class="axdesk">POLYMARKET DESK</span></div>
   <div class="rclock" id="rclock" title="Time left in the current 5-minute round"><span class="rl">Round</span><span class="rt mono" id="rcRange">–</span><b class="mono" id="rcLeft">–</b><span class="rl">left</span><i class="rbar"><i id="rcBar"></i></i></div>
+  <nav class="pages" id="pages">
+    <button data-page="paper" title="Paper trading: markets, chart and your models' paper results">Paper</button>
+    <button data-page="live" title="Live trading with your own Polymarket account"><i class="pd" id="pdLive"></i>Live</button>
+    <button data-page="backtest" title="Recording and backtests">Backtest<i class="pbar"><i id="pbBt"></i></i></button>
+    <button data-page="models" title="Build and edit your models">Models</button>
+    <button data-page="health" title="How each model's real buys compare with its backtest">Health</button>
+    <button data-page="account" title="Your Axhorizon account"><i class="pd" id="pdAcct"></i>Account</button>
+    <button data-page="settings" title="Updates and app settings"><i class="pd" id="pdSet"></i>Settings</button>
+  </nav>
   <div class="health" id="health"></div>
   <div class="clock mono" id="clock">–</div>
-  <button class="gear" id="modelsBtn" title="Build, edit and backtest your models">◧ Models &amp; backtest</button>
-  <button class="gear" id="gear" title="Settings">⚙ Settings</button>
 </header>
 
 <section class="livestrip" id="modelstrip"></section>
 
 <main class="grid">
   <aside class="pane watch">
-    <div class="ph"><span>Markets</span><span class="wlbtns"><button data-all="paper">Paper all</button><button data-all="watch">Watch all</button><button data-all="off">Stop all</button></span></div>
+    <div class="ph"><span id="wlTitle">Markets</span><span class="wlbtns" id="wlBtns"></span></div>
     <div class="wl-head mono"><span>Coin</span><span class="r">TWAP</span><span class="r">vs PTB</span><span class="r">Up / Dn</span><span>Left</span><span>Sig</span><span>Mode</span></div>
     <div id="watchlist"></div>
     <div class="pmkey"><span><i class="k model"></i>Fair value Up %</span><span><i class="k market"></i>Market Up %</span><span><i class="k mom"></i>Binance last 60 s</span><span class="dim">▲▼ settling price vs price to beat</span></div>
     <div class="ph sub"><span>How it works</span></div>
-    <div class="howto dim">Build models under <b>Models &amp; backtest</b> and set coins to <b>Paper</b>: every switched-on model checks its rules on every coin many times a second and buys with paper money when all of them hold. Start the recording under ⚙ Settings → Recording &amp; backtests to backtest any model on the history. When a model is ready, tick it for <b>Live</b> under ⚙ Settings and set a coin to LIVE – it then trades with your own Polymarket account.</div>
+    <div class="howto dim" id="howto"></div>
     <div class="axbanner bottom"><img src="brand/logo.svg" alt="Axhorizon"><b>POLYMARKET DESK</b><p>Build · Test · Trade your own Polymarket models</p></div>
   </aside>
 
   <section class="pane center">
-    <div class="ph"><span class="ttl" id="chartTitle">–</span><button class="cwbtn" id="chartWin" title="Open this chart in its own window – open as many as you like, one coin each">⧉ New chart window</button></div>
+    <div class="ph"><span class="ttl" id="chartTitle">–</span><span class="mkt" id="chartMarket"></span><button class="cwbtn" id="chartWin" title="Open this chart in its own window – open as many as you like, one coin each">⧉ New chart window</button></div>
     <div class="legendrow" id="legend"></div>
     <div class="chartwrap"><canvas id="chart"></canvas><div class="tip mono" id="tip"></div></div>
     <div class="below">
@@ -51,22 +59,27 @@
   </section>
 
   <aside class="pane right">
-    <button class="rpshow" id="rpShow" title="Show recent fills and events">Fills &amp; events</button>
-    <div class="ph"><span>Recent fills</span><span class="dim">paper and live</span><button class="rphide" id="rpHide" title="Hide this panel to give the chart more room">Hide ›</button></div>
-    <div id="fills" class="list"></div>
-    <div class="ph sub"><span>Events</span><span class="dim" id="evsum"></span></div>
-    <div id="events" class="list ev"></div>
+    <button class="rpshow" id="rpShow" title="Show the side panel">Side panel</button>
+    <div class="ph rtabs"><span class="tabbar" id="rpTabs"></span><button class="rphide" id="rpHide" title="Hide this panel to give the chart more room">Hide ›</button></div>
+    <div class="rpbody" id="rp-fills">
+      <div class="ph sub"><span id="fillsTitle">Recent fills</span><span class="dim" id="fillsNote"></span></div>
+      <div id="fills" class="list"></div>
+      <div class="ph sub"><span>Events</span><span class="dim" id="evsum"></span></div>
+      <div id="events" class="list ev"></div>
+    </div>
+    <div class="rpbody form" id="rp-paper" hidden></div>
+    <div class="rpbody form" id="rp-live" hidden></div>
   </aside>
 </main>
 
 <footer class="pane results">
+  <div class="rsz" id="rsz" title="Drag up or down to resize · double-click for the default height"></div>
   <div class="ph tabs">
-    <span class="tabbar"><button class="tb on" data-tab="trades">Trades <span class="dim" id="trCount"></span></button><button class="tb" data-tab="results">Results</button></span>
+    <span class="tabbar"><button class="tb on" data-tab="trades"><span id="trLabel">Paper trades</span> <span class="dim" id="trCount"></span></button><button class="tb" data-tab="results">Results</button></span>
     <span class="filters" id="trFilters">
-      <span class="seg" id="trView"><button data-v="paper" class="on">Paper</button><button data-v="live">Live</button></span>
       <span class="seg" id="trChips"></span>
       <select id="trProfile"><option value="all">All models</option></select>
-      <select id="trStatus"><option value="all">All results</option><option value="won">Won</option><option value="lost">Lost</option><option value="open">Open</option></select>
+      <select id="trStatus"><option value="all">All results</option><option value="won">Won</option><option value="lost">Lost</option><option value="open">Open</option><option value="awaiting">Awaiting result</option></select>
       <a class="btn" id="trExport" href="/api/export.csv">Export CSV</a>
     </span>
     <span class="dim" id="resnote" hidden>paper · this round</span>
@@ -75,14 +88,39 @@
   <div class="tabbody" id="tab-results" hidden><table class="rt mono" id="results"></table></div>
 </footer>
 
-<aside class="drawer" id="drawer" hidden></aside>
-<div class="mpanel" id="mpanel" hidden></div>
+<!-- full pages: Backtest, Models, Account, Settings (Paper and Live use the market view above) -->
+<section class="page" id="pg-backtest">
+  <div class="pgh"><b>Backtest</b><span class="dim">Record the markets, then test your models on everything the Desk has recorded.</span></div>
+  <div class="pgb bt2">
+    <aside class="pgcol form" id="btRec"></aside>
+    <section class="pgcol mpanel" id="btMain"></section>
+  </div>
+</section>
+<section class="page" id="pg-models">
+  <div class="pgh"><b>Models</b><span class="dim">Build your own rules and switch them on for paper trading. Test them on the Backtest page.</span></div>
+  <div class="pgb mpanel" id="mpanel"></div>
+</section>
+<section class="page" id="pg-health">
+  <div class="pgh"><b>Health</b><span class="dim">How each model's real buys compare with its own backtest on the same recorded rounds. Statistics only – worked out every 15 minutes by a separate read-only process.</span></div>
+  <div class="pgh fbar filters"><span class="seg" id="hpMode"><button data-v="paper">Paper</button><button data-v="live">Live</button></span><span class="seg" id="hpWin"></span><span class="dim" id="hpNote"></span><button class="btn" id="hpRefresh" title="Compute now (runs in a separate process)">Refresh</button></div>
+  <div class="pgb"><div class="hcards" id="hpCards"></div></div>
+</section>
+<section class="page" id="pg-account">
+  <div class="pgh"><b>Account</b><span class="dim">Your Axhorizon account, strategy key and Axhorizon's models.</span></div>
+  <div class="pgb two form" id="acctPage"></div>
+</section>
+<section class="page" id="pg-settings">
+  <div class="pgh"><b>Settings</b><span class="dim">Updates and the settings every page shares. Paper, Live and recording settings are on their own pages.</span></div>
+  <div class="pgb two form" id="setPage"></div>
+</section>
+
 <div class="menu" id="modeMenu" hidden></div>
 <div class="toast" id="toast" hidden></div>
 
 <script src="chartdraw.js"></script>
 <script src="terminal.js" onerror="setTimeout(() => location.reload(), 3000)"></script>
 <script src="models.js" onerror="setTimeout(() => location.reload(), 3000)"></script>
+<script src="health.js"></script>
 <script>
   // Self-heal: if the window loaded while the files were being updated and the scripts did not start, reload.
   setTimeout(() => { if (!window.__termOk || !window.__modelsOk) location.reload(); }, 8000);

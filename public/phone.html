@@ -1,110 +1,175 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0d1117">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="referrer" content="no-referrer">
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#0b0e13"><meta name="apple-mobile-web-app-capable" content="yes">
 <title>Axhorizon Desk · Phone</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
-  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --dim:#8b949e; --green:#3fb950; --red:#f85149; --amber:#d29922; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 -apple-system,Segoe UI,Roboto,sans-serif; padding:16px 16px calc(24px + env(safe-area-inset-bottom)); }
-  h1 { font-size:15px; font-weight:600; color:var(--dim); margin:0 0 12px; letter-spacing:.04em; text-transform:uppercase; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
-  .big { font-size:30px; font-weight:800; letter-spacing:.02em; }
-  .on { color:var(--green); } .off { color:var(--dim); } .paused { color:var(--amber); }
-  .sub { color:var(--dim); font-size:14px; margin-top:4px; }
-  .reason { background:#2d2210; border:1px solid #5a4316; color:#f0c674; border-radius:10px; padding:10px 12px; font-size:14px; margin-top:12px; }
-  button { width:100%; border:0; border-radius:12px; padding:18px; font-size:18px; font-weight:700; margin-top:10px; cursor:pointer; }
-  .go { background:var(--green); color:#04130a; } .stop { background:var(--red); color:#fff; }
-  .go.confirm { background:#fff; color:#04130a; } button:disabled { opacity:.45; }
-  .row { display:flex; justify-content:space-between; gap:8px; padding:7px 0; border-top:1px solid var(--line); font-size:15px; }
-  .row:first-child { border-top:0; }
-  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
-  .chip { border:1px solid var(--line); border-radius:999px; padding:3px 10px; font-size:13px; color:var(--dim); text-transform:uppercase; }
-  .chip.l { border-color:var(--green); color:var(--green); }
-  .err { color:var(--red); font-size:14px; min-height:20px; margin-top:8px; }
-  .pos { color:var(--green); } .neg { color:var(--red); }
-</style>
-</head>
-<body>
-<h1>Axhorizon Polymarket Desk</h1>
-<div class="card">
-  <div id="status" class="big off">…</div>
-  <div id="what" class="sub"></div>
-  <div id="reason" class="reason" hidden></div>
-  <div id="coins" class="chips"></div>
-  <button id="start" class="go" hidden>Start Live</button>
-  <button id="stop" class="stop" hidden>Stop Live</button>
-  <div id="err" class="err"></div>
-</div>
-<div class="card">
-  <div class="row"><span>Wallet cash</span><b id="cash">–</b></div>
-  <div class="row"><span>Live trades today</span><b id="count">–</b></div>
-  <div class="row"><span>Result today</span><b id="pnl">–</b></div>
-</div>
-<div class="card" id="recentCard" hidden><div id="recent"></div></div>
+:root{--bg:#0b0e13;--panel:#11151c;--line:#1f2630;--line2:#2a3340;--text:#d8dee8;--dim:#7d8898;--faint:#4b5563;--up:#2ebd85;--down:#f0616d;--live:#f5a524;--info:#5b9cff;
+--sans:'Inter',ui-sans-serif,system-ui,'Segoe UI',sans-serif;--mono:'JetBrains Mono',ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}[hidden]{display:none!important}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:520px;margin:0 auto;padding:0 0 calc(28px + env(safe-area-inset-bottom))}
+.mono,.stats b,.tr{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.dim{color:var(--dim)}.pos{color:var(--up)}.neg{color:var(--down)}
+.top{display:flex;align-items:center;gap:10px;height:46px;padding:0 14px;padding-top:env(safe-area-inset-top);border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:2}
+.top svg{width:20px;height:20px}.top .bn{font-weight:600;letter-spacing:.01em}.top .bn span{color:var(--dim);font-weight:400}
+.conn{margin-left:auto;display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border:1px solid var(--line2);border-radius:3px;font-size:11px;color:var(--dim);width:108px;justify-content:center;white-space:nowrap}
+.conn i{width:6px;height:6px;border-radius:50%;background:var(--faint)}.conn.ok i{background:var(--up)}.conn.bad{color:var(--down);border-color:#5a2a2f}.conn.bad i{background:var(--down)}
+.live{padding:16px 14px 14px;border-bottom:1px solid var(--line);background:#0e1218}
+.live.armed{background:#1a1408;border-bottom-color:#4a3d1a}.live.paused{background:#1e0e10;border-bottom-color:#5a2a2f}
+.st{display:flex;align-items:center;justify-content:space-between}
+.badge{font-weight:600;font-size:20px;letter-spacing:.05em;padding:4px 12px;border:1px solid var(--line2);border-radius:3px;color:var(--dim);min-width:150px;text-align:center}
+.armed .badge{color:var(--live);border-color:#6b5418}.paused .badge{color:var(--down);border-color:#5a2a2f}
+.what{color:var(--dim);font-size:12.5px;margin-top:10px;min-height:18px}
+.reason{margin-top:10px;padding:9px 11px;border:1px solid #5a2a2f;background:#160a0c;border-radius:3px;color:#f3b7bc;font-size:12.5px}
+.coins{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:12px}
+.coin{border:1px solid var(--line2);border-radius:3px;text-align:center;padding:3px 0;font:500 10.5px var(--mono);color:var(--faint);text-transform:uppercase}
+.coin.l{color:var(--live);border-color:#6b5418}
+button{display:block;width:100%;height:52px;margin-top:14px;border:0;border-radius:4px;font:600 16px var(--sans);letter-spacing:.02em;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.go{background:var(--up);color:#04130a}.go.confirm{background:#fff;color:#04130a}.stop{background:var(--down);color:#fff}button:disabled{opacity:.4}
+.keybox{margin-top:12px;display:grid;grid-template-columns:1fr 92px;gap:8px}.keybox input{height:44px;border:1px solid var(--line2);background:var(--bg);color:var(--text);border-radius:4px;padding:0 10px;font:13px var(--mono);min-width:0}.keybox button{height:44px;margin:0;font-size:14px;background:var(--info);color:#fff}
+.err{min-height:18px;margin-top:8px;color:var(--down);font-size:12.5px}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr;border-bottom:1px solid var(--line);background:var(--panel)}
+.stats div{padding:11px 14px;border-left:1px solid var(--line)}.stats div:first-child{border-left:0}
+.stats small{display:block;color:var(--dim);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:3px;white-space:nowrap}
+.stats b{font-size:16px;font-weight:500}.stats em{display:block;font-style:normal;color:var(--dim);font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.panel{border-bottom:1px solid var(--line);background:var(--panel);margin-top:10px;border-top:1px solid var(--line)}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:10px;height:36px;padding:0 14px;border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:500}
+.ph .mono{letter-spacing:0;text-transform:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr{display:grid;grid-template-columns:44px 58px 62px 44px 1fr;gap:6px;padding:7px 14px;border-bottom:1px solid var(--line);font-size:12px;align-items:center}
+.tr span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr.o{grid-template-columns:38px 50px 58px 40px 1fr 84px}.ar.na{color:var(--faint)}.ar{display:inline-block;width:12px;margin-left:5px;font-size:10px;font-style:normal}
+.stt{font:500 10px var(--mono);letter-spacing:.05em;text-transform:uppercase;border:1px solid;border-radius:3px;text-align:center;padding:2px 0}.stt.op{color:var(--live);border-color:#6b5418}.stt.wt{color:var(--info);border-color:#24406b}
+.tr:last-child{border-bottom:0}.tr span:last-child{text-align:right}.tr .up{color:var(--up)}.tr .dn{color:var(--down)}
+.empty{padding:12px 14px;color:var(--dim);font-size:12.5px}
+footer{padding:14px;color:var(--faint);font-size:11px;line-height:1.5}
+@media (max-width:400px){.top{padding:0 10px}.live{padding:14px 10px 12px}.badge{min-width:128px;font-size:18px}
+.stats div{padding:10px 9px}.stats small{font-size:10px;letter-spacing:.02em}.stats b{font-size:15px}
+.ph{padding:0 10px}.tr{padding:7px 10px;gap:5px;grid-template-columns:40px 1fr 58px 40px 64px}.tr.o{grid-template-columns:36px 1fr 54px 36px 58px 72px}.empty,footer{padding-left:10px;padding-right:10px}}
+</style></head><body><main>
+<header class="top"><svg viewBox="165 170 372 372" aria-hidden="true"><path fill="#fff" d="M351,234L445.4,366L351,316.6L256.6,366ZM235.9,395H313L258,469L176.5,478ZM466.1,395H389L444,469L525.5,478Z"/><path fill="#1FD9F7" d="M351,331L458.1,387L243.9,387Z"/></svg><span class="bn">Axhorizon <span>Desk</span></span><span id="conn" class="conn"><i></i><span>…</span></span></header>
+<section id="live" class="live">
+<div class="st"><span id="badge" class="badge">…</span><span id="age" class="dim mono"></span></div>
+<div id="what" class="what"></div>
+<div id="reason" class="reason" hidden></div>
+<div id="coins" class="coins"></div>
+<button id="start" class="go" hidden>Start Live</button>
+<button id="stop" class="stop" hidden>Stop Live</button>
+<div id="keybox" class="keybox" hidden><input id="keyin" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the phone link or key"><button id="keysave" type="button">Save</button></div>
+<div id="err" class="err"></div>
+</section>
+<section class="stats"><div><small>Wallet cash</small><b id="cash">–</b></div><div><small>Trades today</small><b id="count">–</b><em id="wl"></em></div><div><small>Result today</small><b id="pnl">–</b></div></section>
+<section class="panel"><div class="ph"><span>Open buys</span><span class="dim mono" id="oc"></span></div><div id="open"><div class="empty">…</div></div></section>
+<section class="panel"><div class="ph"><span>Latest settled</span><span class="dim mono"></span></div><div id="recent"><div class="empty">…</div></div></section>
+<footer><b>Open</b> = the 5-minute round is running (time left). <b>Waiting</b> = the round has ended, waiting for Polymarket's result.<br>Start and stop go straight to the Desk on your PC, which checks its own key. Keys, limits and stakes stay on the PC.</footer>
+</main>
 <script>
+// Phone page of Axhorizon Desk: Live status and controls, wallet cash, today's live trades. Every call carries the
+// secret from the link's #fragment (kept on this phone, never sent anywhere else).
 const KEY = 'deskPhoneToken';
 let token = location.hash.slice(1);
 try { if (token) localStorage.setItem(KEY, token); else token = localStorage.getItem(KEY) || ''; } catch {}
 if (location.hash) history.replaceState(null, '', location.pathname);
-const $ = id => document.getElementById(id), usd = n => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
-let S = null, confirmUntil = 0;
-
+const $ = id => document.getElementById(id);
+const usd = n => (n < 0 ? '−$' : '$') + Math.abs(n).toFixed(2);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const short = n => String(n || '').replace(/^Axhorizon\s+(Model\s+)?/i, '').replace(/^ax_/, '');
+const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+let S = null, at = 0, confirmUntil = 0, busy = false;
 async function api(path, body) {
-  const r = await fetch('/m/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Desk-Token': token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try { r = await fetch('m/api/' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', headers: { 'X-Desk-Token': token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); }
+  catch { throw new Error('No connection – check the phone\'s network, and that the Desk runs with its phone link on.'); }
   const j = await r.json().catch(() => ({}));
+  if (r.status >= 502) throw new Error('The Desk is not reachable – is the PC on and the Desk running?');
+  if (r.status === 401) { $('keybox').hidden = false; throw new Error('Wrong or old link – paste the current phone link from the Desk above.'); }
+  if (r.status === 429) throw new Error('Too many wrong links – wait 15 minutes.');
   if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
   return j;
 }
+function conn(ok, txt) { $('conn').className = 'conn ' + (ok ? 'ok' : 'bad'); $('conn').lastChild.textContent = txt; }
 function render() {
   if (!S) return;
-  const st = $('status'), names = S.strategies.map(s => `${s.name} ($${s.stake.toFixed(2)})`).join(' + ') || 'no model ticked for Live';
+  const L = $('live'), names = S.strategies.map(s => short(s.name) + ' $' + s.stake.toFixed(0)).join(' · ') || 'no model ticked for Live';
   const liveCoins = S.coins.filter(c => c.live).length;
-  if (S.paused) { st.textContent = 'PAUSED'; st.className = 'big paused'; }
-  else if (S.armed) { st.textContent = 'LIVE ON'; st.className = 'big on'; }
-  else { st.textContent = 'LIVE OFF'; st.className = 'big off'; }
-  $('what').textContent = S.armed ? `${names} live on ${liveCoins} coins · rest paper` : `Starts: ${names} on all coins · rest paper`;
+  L.className = 'live' + (S.paused ? ' paused' : S.armed ? ' armed' : '');
+  $('badge').textContent = S.paused ? 'PAUSED' : S.armed ? 'LIVE ON' : 'LIVE OFF';
+  $('what').textContent = S.armed ? names + ' · live on ' + liveCoins + ' coins, rest paper' : 'Starts: ' + names + ' on all coins';
   $('reason').hidden = !S.paused;
-  if (S.paused) $('reason').textContent = S.paused.reason.replace(/\s*–\s*check on Polymarket\s*$/i, '') + '. Check the order on Polymarket before starting again.';
-  $('coins').innerHTML = S.coins.map(c => `<span class="chip ${c.live ? 'l' : ''}">${c.asset}</span>`).join('');
+  if (S.paused) $('reason').textContent = String(S.paused.reason || '').replace(/\s*–\s*check on Polymarket\s*$/i, '') + '. Check the order on Polymarket before starting again.';
+  $('coins').innerHTML = S.coins.map(c => '<span class="coin' + (c.live ? ' l' : '') + '">' + esc(c.asset) + '</span>').join('');
   const confirming = Date.now() < confirmUntil;
   $('start').hidden = S.armed; $('stop').hidden = !S.armed;
   $('start').className = 'go' + (confirming ? ' confirm' : '');
-  $('start').textContent = confirming ? 'Tap again to confirm' : S.paused ? 'Lift pause & start Live' : 'Start Live';
-  $('start').disabled = !S.unlocked || !S.strategies.length;
-  if (!S.unlocked) $('err').textContent = 'Signer is locked – unlock it on the PC first.';
+  $('start').textContent = confirming ? 'Tap again to confirm' : S.paused ? 'Lift the pause and start Live' : 'Start Live';
+  $('start').disabled = busy || !S.unlocked || !S.strategies.length;
+  $('stop').disabled = busy;
+  if (!S.unlocked) $('err').textContent = 'The signer is locked – unlock it on the PC first.';
   $('cash').textContent = S.cash == null ? '–' : usd(S.cash);
-  $('count').textContent = `${S.today.trades} (${S.today.wins} won, ${S.today.losses} lost${S.today.open ? `, ${S.today.open} open` : ''})`;
-  $('pnl').textContent = (S.today.pnl > 0 ? '+' : '') + usd(S.today.pnl); $('pnl').className = S.today.pnl > 0 ? 'pos' : S.today.pnl < 0 ? 'neg' : '';
-  $('recentCard').hidden = !S.recent.length;
-  $('recent').innerHTML = S.recent.map(t => {
-    const time = new Date(t.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const res = t.pnl == null ? '<span>open</span>' : `<b class="${t.pnl >= 0 ? 'pos' : 'neg'}">${t.pnl >= 0 ? '+' : ''}${usd(t.pnl)}</b>`;
-    return `<div class="row"><span>${time} · ${t.name} · ${t.asset.toUpperCase()} ${t.side}</span>${res}</div>`;
-  }).join('');
+  const T = S.today;
+  $('count').textContent = T.trades;
+  $('pnl').textContent = (T.pnl > 0 ? '+' : '') + usd(T.pnl); $('pnl').className = T.pnl > 0 ? 'pos' : T.pnl < 0 ? 'neg' : '';
+  renderOpen();
+  const done = keepSettled(S.recent.filter(t => t.pnl != null));
+  $('recent').innerHTML = done.length ? done.map(t => {
+    const res = '<span class="' + (t.pnl >= 0 ? 'pos' : 'neg') + '">' + (t.pnl >= 0 ? '+' : '') + usd(t.pnl) + '</span>';
+    return '<div class="tr"><span class="dim">' + hm(t.at) + '</span><span>' + esc(short(t.name)) + '</span><span>' + esc(t.asset.toUpperCase()) + coinArrow(t) + '</span><span class="' + (t.side === 'Up' ? 'up' : 'dn') + '">' + (t.side === 'Up' ? 'Up' : 'Down') + '</span>' + res + '</div>';
+  }).join('') : '<div class="empty">' + (S.recent.length ? 'None of the latest buys has settled yet.' : 'No live buys today.') + '</div>';
 }
+// Settled buys seen on this phone (last 24 h), so busy rounds do not push results out of the list.
+const HKEY = 'deskPhoneSettled';
+function keepSettled(list) {
+  let seen = []; try { seen = JSON.parse(localStorage.getItem(HKEY) || '[]'); } catch {}
+  const key = t => t.at + '|' + t.asset + '|' + t.name + '|' + t.side, map = new Map(seen.map(t => [key(t), t]));
+  for (const t of list) map.set(key(t), { at: t.at, asset: t.asset, name: t.name, side: t.side, cost: t.cost, pnl: t.pnl, won: t.won });
+  const cut = Date.now() / 1000 - 86400, all = [...map.values()].filter(t => t.at >= cut).sort((a, b) => b.at - a.at).slice(0, 60);
+  try { localStorage.setItem(HKEY, JSON.stringify(all)); } catch {}
+  return all.slice(0, 30);
+}
+// Coin arrow: settled buys show how the round ended (won = it went the bought way); open buys show where the coin
+// stands against its price to beat now, and once the round is over the last direction seen in it.
+const DIRS = {};
+function noteDirs() { for (const c of S?.coins || []) if (c.start != null && c.dir != null) DIRS[c.asset + '|' + c.start] = c.dir; }
+function coinArrow(t) {
+  let d = null;
+  if (t.pnl != null && t.won != null) d = (t.side === 'Up') === !!t.won ? 1 : -1;
+  else d = DIRS[t.asset + '|' + Math.floor(t.at / 300) * 300] ?? null;
+  return d > 0 ? '<i class="ar up">▲</i>' : d < 0 ? '<i class="ar dn">▼</i>' : '<i class="ar na">·</i>';
+}
+// Open buys: "open" while the 5-minute round is still running, "waiting" once it has ended but the result is not in yet.
+const roundEnd = t => Math.floor(t.at / 300) * 300 + 300;
+function renderOpen() {
+  if (!S) return;
+  const T = S.today, now = Date.now() / 1000, op = S.recent.filter(t => t.pnl == null);
+  const run = op.filter(t => now < roundEnd(t)), wait = op.filter(t => now >= roundEnd(t)), more = Math.max(0, T.open - op.length);
+  const sum = l => l.reduce((a, t) => a + (t.cost || 0), 0), inv = sum(op);
+  $('wl').textContent = T.wins + ' won · ' + T.losses + ' lost' + (run.length + more ? ' · ' + (run.length + more) + ' open' : '') + (wait.length ? ' · ' + wait.length + ' waiting' : '');
+  $('oc').textContent = T.open ? [run.length ? run.length + ' open ' + usd(sum(run)) : '', wait.length ? wait.length + ' waiting ' + usd(sum(wait)) : '', 'total ' + usd(inv) + (more ? '+' : '')].filter(Boolean).join(' · ') : '';
+  const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  $('open').innerHTML = op.length ? op.map(t => {
+    const left = roundEnd(t) - now, st = left > 0 ? '<span class="stt op">Open ' + mmss(left) + '</span>' : '<span class="stt wt">Waiting</span>';
+    return '<div class="tr o"><span class="dim">' + hm(t.at) + '</span><span>' + esc(short(t.name)) + '</span><span>' + esc(t.asset.toUpperCase()) + coinArrow(t) + '</span><span class="' + (t.side === 'Up' ? 'up' : 'dn') + '">' + (t.side === 'Up' ? 'Up' : 'Down') + '</span><span style="text-align:right">' + usd(t.cost || 0) + '</span>' + st + '</div>';
+  }).join('') + (more ? '<div class="empty">+ ' + more + ' more (see the PC)</div>' : '') : '<div class="empty">' + (T.open ? T.open + ' open buys (see the PC)' : 'No open buys right now.') + '</div>';
+}
+function tick() { if (at) $('age').textContent = Math.max(0, Math.round((Date.now() - at) / 1000)) + ' s'; renderOpen(); }
 async function load() {
-  if (!token) { $('status').textContent = 'No link'; $('err').textContent = 'Open the bookmark link that has the key at the end.'; return; }
-  try { S = await api('state'); if (S.unlocked) $('err').textContent = ''; render(); }
-  catch (e) { $('err').textContent = e.message === 'Failed to fetch' ? 'Desk not reachable – is the Desk running on the PC with the phone link on?' : e.message; }
+  if (!token) { $('badge').textContent = 'NO LINK'; $('keybox').hidden = false; $('err').textContent = 'Paste the phone link from the Desk (Live → Live control → Phone link) and tap Save.'; conn(false, 'no link'); return; }
+  try { S = await api('state'); noteDirs(); $('keybox').hidden = true; at = Date.now(); if (S.unlocked && !busy) $('err').textContent = ''; conn(true, 'connected'); render(); }
+  catch (e) { $('err').textContent = e.message; conn(false, 'not connected'); }
 }
+$('keysave').onclick = () => { let k = $('keyin').value.trim(); if (k.includes('#')) k = k.split('#').pop(); if (!k) return; token = k; try { localStorage.setItem(KEY, k); } catch {} $('keyin').value = ''; $('keybox').hidden = true; $('err').textContent = ''; load(); };
+$('keyin').addEventListener('keydown', e => { if (e.key === 'Enter') $('keysave').click(); });
 $('start').onclick = async () => {
   if (Date.now() >= confirmUntil) { confirmUntil = Date.now() + 4000; render(); setTimeout(render, 4100); return; }
-  confirmUntil = 0; $('start').disabled = true; $('err').textContent = '';
-  try { S = await api('start', { liftPause: !!S.paused }); } catch (e) { $('err').textContent = e.message; }
-  render();
+  confirmUntil = 0; busy = true; $('err').textContent = ''; render();
+  try { S = await api('start', { liftPause: !!S.paused }); at = Date.now(); } catch (e) { $('err').textContent = e.message; }
+  busy = false; render();
 };
 $('stop').onclick = async () => {
-  $('stop').disabled = true; $('err').textContent = '';
-  try { S = await api('stop', {}); } catch (e) { $('err').textContent = e.message; }
-  $('stop').disabled = false; render();
+  busy = true; $('err').textContent = ''; render();
+  try { S = await api('stop', {}); at = Date.now(); } catch (e) { $('err').textContent = e.message; }
+  busy = false; render();
 };
-load(); setInterval(load, 3000);
+load(); setInterval(() => { if (!document.hidden) load(); }, 3000); setInterval(tick, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-</script>
-</body>
-</html>
+</script></body></html>

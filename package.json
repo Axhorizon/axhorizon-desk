@@ -1,14 +1,14 @@
 {
   "name": "axhorizon-desk",
   "productName": "Axhorizon Desk",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Build, paper-trade and backtest your own Polymarket 5-minute crypto models",
   "private": true,
   "main": "desktop/main.cjs",
   "scripts": {
     "start": "electron .",
     "engine": "node server.mjs",
-    "test": "node test/models.test.mjs && node test/clock.test.mjs && node test/feeds.test.mjs",
+    "test": "node test/models.test.mjs && node test/clock.test.mjs && node test/feeds.test.mjs && node test/updater.test.mjs",
     "dist": "electron-builder --win nsis --x64"
   },
   "devDependencies": {

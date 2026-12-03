@@ -1,5 +1,7 @@
-// Models & backtest panel: list of the user's models, an editor for one model (side, window, signal rules,
-// order and risk settings), add / duplicate / remove, and backtests on the recorded markets.
+// Models page: list of the user's models, an editor for one model (side, window, signal rules, order and risk
+// settings), add / duplicate / remove. Backtest page (right part): backtests on the recorded markets – the Recording
+// column on its left is built by terminal.js. Unsaved changes to the open model stay while you switch pages, and a
+// backtest uses them.
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -11,10 +13,14 @@
   const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const toSec = v => { const m = String(v).trim().match(/^(\d+):(\d{1,2})$/); return m ? +m[1] * 60 + +m[2] : Number(v); };
-  let CAT = null, cur = null, dirty = false, open = false, BT = null, btDays = '0', btPick = new Set();
+  let CAT = null, cur = null, dirty = false, BT = null, btDays = '0', btPick = new Set();
+  const page = () => document.body.dataset.page;
+  const open = { get models() { return page() === 'models'; }, get bt() { return page() === 'backtest'; } };
 
-  window.openModels = async () => { if (typeof closeDrawer === 'function') closeDrawer(); open = true; $('mpanel').hidden = false; await load(); };
-  window.closeModels = () => { if (!open) return; if (dirty && !confirm('Close without saving your changes?')) return; open = false; dirty = false; $('mpanel').hidden = true; };
+  window.openModels = async () => { if (CAT && dirty) render(); else await load(); };
+  window.openBacktest = async () => { if (!CAT) await load(); else { await loadBt(); renderBt(); } };
+  // A page switch never loses unsaved edits; only a reload of the window would, so the window asks first.
+  addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 
   async function load(keepId) {
     CAT = await get('/api/models');
@@ -22,29 +28,26 @@
     const m = CAT.models.find(x => x.id === id) || CAT.models[0] || null;
     cur = m ? structuredClone(m) : null; dirty = false;
     if (!btPick.size) for (const x of CAT.models.filter(x => x.enabled)) btPick.add(x.id);
-    await loadBt(); render();
+    await loadBt(); render(); renderBt();
   }
   async function loadBt() { try { BT = await get('/api/backtest'); } catch {} }
 
   // ------------------------------------------------------------ layout
   function render() {
-    if (!open || !CAT) return;
+    if (!CAT) return;
     const keep = $('medit')?.scrollTop || 0;
     $('mpanel').innerHTML = `
-      <div class="mph"><b>Models &amp; backtest</b><span class="dim">Build your own rules, switch them on for paper trading, and test them on the recorded markets.</span><button class="gear" id="mpClose">Close ✕</button></div>
-      <div class="mpb">
         <aside class="mlist">
-          <div class="mlh"><span>Your models</span><button class="btn" id="mAdd">+ New</button></div>
+          <div class="mlh"><span>Your models</span><span class="mlb"><button class="btn" id="mImp" title="Add models from .axmodel.json files – they arrive switched off">Import</button><button class="btn" id="mAdd">+ New</button></span></div>
+          <input type="file" id="mFile" accept=".json,application/json" multiple hidden>
           ${CAT.models.map(m => `<div class="mli ${cur?.id === m.id ? 'sel' : ''}" data-id="${m.id}">
             <i class="sw" style="background:${m.color}"></i><span class="nm">${esc(m.name)}</span>
             <label class="tg" title="Switched on for paper trading"><input type="checkbox" data-on="${m.id}" ${m.enabled ? 'checked' : ''}><span></span></label></div>`).join('') || '<div class="dim pad">No models yet.</div>'}
           <div class="mlh sub"><span>Axhorizon strategies</span></div>
           ${(CAT.member || []).map(m => `<div class="mli lock" title="From your Axhorizon account – the rules stay on Axhorizon's server"><i class="sw" style="background:${m.color}"></i><span class="nm">${esc(m.name)} 🔒</span>
-            <label class="tg"><input type="checkbox" data-on="${m.id}" ${m.enabled ? 'checked' : ''}><span></span></label></div>`).join('') || '<div class="note pad">Members sign in under ⚙ Settings to get Axhorizon\'s own models here. They are read from Axhorizon\'s server and never saved on this PC.</div>'}
+            <label class="tg"><input type="checkbox" data-on="${m.id}" ${m.enabled ? 'checked' : ''}><span></span></label></div>`).join('') || '<div class="note pad">Members sign in on the <a href="#" data-go="account">Account</a> page to get Axhorizon\'s own models here. They are read from Axhorizon\'s server and never saved on this PC.</div>'}
         </aside>
-        <section class="medit" id="medit">${cur ? editor() : '<div class="dim pad">Create a model with “+ New”.</div>'}</section>
-        <section class="mbt" id="mbt">${backtest()}</section>
-      </div>`;
+        <section class="medit" id="medit">${cur ? editor() : '<div class="dim pad">Create a model with “+ New”.</div>'}</section>`;
     if ($('medit')) $('medit').scrollTop = keep;
     wire();
   }
@@ -53,7 +56,7 @@
     const m = cur, sig = CAT.signals, opt = (o, v) => Object.entries(o).map(([k, x]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(typeof x === 'string' ? x : x.label)}</option>`).join('');
     return `
       <div class="eh"><input id="eName" class="big" value="${esc(m.name)}" maxlength="40"><input id="eColor" type="color" value="${m.color}" title="Colour">
-        <span class="sp"></span><button class="btn" id="eDup">Duplicate</button><button class="btn danger" id="eDel">Remove</button><button class="btn primary" id="eSave">${dirty ? 'Save changes ●' : 'Saved'}</button></div>
+        <span class="sp"></span><button class="btn" id="eBt" title="Run this model – with any unsaved changes – on the recording">Backtest ▸</button><button class="btn" id="eExp" title="Save this model – as it is on screen – to a file you can share or import on another Desk">Export</button><button class="btn" id="eDup">Duplicate</button><button class="btn danger" id="eDel">Remove</button><button class="btn primary" id="eSave">${dirty ? 'Save changes ●' : 'Saved'}</button></div>
       <div class="egrid">
         <div class="card"><h5>1 · Which side to buy</h5><select id="eSide">${opt(CAT.sides, m.side)}</select>
           <div class="note">Every rule below is measured for this side: a positive move is in our favour.</div></div>
@@ -143,13 +146,13 @@
       return `<h5>Day by day</h5><table class="dt bt"><tr><th>Day</th>${ids.map(id => `<th style="color:${res.models[id].color}">${esc(res.models[id].name)}</th>`).join('')}</tr>${all.map(d => `<tr><td>${d}</td>${ids.map(id => { const x = res.models[id].days.find(y => y.day === d); return `<td>${x ? `${x.n}/${x.lost} <span class="${cls(x.pnl)}">${sgn(x.pnl)}</span>${x.skipped ? ` <span class="dim" title="buys skipped by daily stop / max buys">(${x.skipped} stopped)</span>` : ''}` : '<span class="dim">–</span>'}</td>`; }).join('')}</tr>`).join('')}</table>
       <div class="note">Cell = buys / lost · result. Same rules, confirmation and fills on the recorded order book as paper trading; outcomes are Polymarket's official results.</div>`;
     })();
+    const unsaved = dirty && cur ? `<div class="warnbox">“${esc(cur.name)}” has unsaved changes on the Models page – the backtest uses them.</div>` : '';
     return `<h4>Backtest</h4>
-      <div class="note">Runs the chosen models over the recording (⚙ Settings → Recording &amp; backtests) – exactly the rules you see, including unsaved changes to the open model.</div>
+      <div class="note">Runs the ticked models over the recording (left) – exactly their rules, including unsaved changes to the model open on the Models page.</div>${unsaved}
       <div class="btpick">${pick}</div>
       <div class="rowg"><select id="btDays"><option value="0" ${btDays === '0' ? 'selected' : ''}>All recorded days</option>${[1, 3, 7, 14, 30].map(d => `<option value="${d}" ${btDays === String(d) ? 'selected' : ''}>Last ${d} day${d > 1 ? 's' : ''}</option>`).join('')}</select>
         ${run ? '<button class="btn danger" id="btStop">Stop</button>' : '<button class="btn primary" id="btRun">Run backtest</button>'}</div>
-      ${prog}${b.status === 'error' ? `<div class="warnbox bad">${esc(b.error)}</div>` : ''}${sum}${days}
-      <div class="axbanner wide bottom"><img src="brand/logo.svg" alt="Axhorizon"><b>POLYMARKET DESK</b><p>Test your models on everything the desk has recorded.</p></div>`;
+      ${prog}${b.status === 'error' ? `<div class="warnbox bad">${esc(b.error)}</div>` : ''}${sum}${days}`;
   }
 
   // ------------------------------------------------------------ editing
@@ -169,8 +172,58 @@
     if (r.error) return say(r.error);
     dirty = false; say(`Saved “${r.model.name}”`); await load(r.model.id); window.loadSlow?.();
   }
+  function renderBt() { const el = $('btMain'); if (!el || !CAT) return; el.innerHTML = backtest(); wireBt(); }
+  async function runBt() {
+    if (cur && $('eName')) readEditor();
+    const list = CAT.models.filter(m => btPick.has(m.id)).map(m => m.id === cur?.id ? cur : m);
+    if (!list.length) return say('Tick at least one model to test');
+    const r = await post('/api/backtest', { models: list, days: Number(btDays) }); if (r.error) return say(r.error);
+    await loadBt(); renderBt();
+  }
+  // ------------------------------------------------------------ import / export
+  // A model file holds the rules only: no id, no on/off state, no trades. Axhorizon's own models are never in it –
+  // they are not in this list and their rules never reach this PC.
+  const FORMAT = 'axhorizon-model';
+  const KEYS = ['name', 'color', 'side', 'window', 'conditions', 'anyOf', 'order', 'risk'];
+  const rules = m => Object.fromEntries(KEYS.filter(k => m[k] !== undefined).map(k => [k, structuredClone(m[k])]));
+  function exportModel() {
+    readEditor();
+    if (!cur || cur.locked || /^ax_/.test(cur.id)) return say('Axhorizon models cannot be exported');
+    const file = { format: FORMAT, version: 1, exported: new Date().toISOString(), model: rules(cur) };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
+    a.download = (cur.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'model') + '.axmodel.json';
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    say(`Exported “${cur.name}”${dirty ? ' – with the unsaved changes on screen' : ''}`);
+  }
+  // Reads one file: an exported model, a list of them, or a bare model object.
+  function modelsIn(text) {
+    let j; try { j = JSON.parse(text); } catch { throw new Error('not a JSON file'); }
+    const list = j?.format === FORMAT ? (j.models || [j.model]) : Array.isArray(j) ? j : j?.models || [j];
+    const ok = list.filter(m => m && typeof m === 'object' && m.side && m.window);
+    if (!ok.length) throw new Error('no model in it');
+    return ok;
+  }
+  async function importFiles(files) {
+    if (dirty && !confirm('Discard unsaved changes?')) return;
+    const names = new Set(CAT.models.map(m => m.name.toLowerCase()));
+    const free = n => { n = String(n || 'Imported model').trim().slice(0, 40); let x = n, i = 2;
+      while (names.has(x.toLowerCase())) x = `${n.slice(0, 34)} (${i++})`; names.add(x.toLowerCase()); return x; };
+    let added = 0, last = null; const bad = [];
+    for (const f of files) {
+      let list; try { if (f.size > 512 * 1024) throw new Error('file too big'); list = modelsIn(await f.text()); } catch (e) { bad.push(`${f.name}: ${e.message}`); continue; }
+      for (const m of list) {
+        const r = await post('/api/models', { ...rules(m), name: free(m.name), enabled: false });
+        if (r.error) bad.push(`${f.name}${list.length > 1 ? ' – ' + (m.name || 'model') : ''}: ${r.error}`); else { added++; last = r.model.id; }
+      }
+    }
+    if (added) await load(last);
+    say(added ? `Imported ${added} model${added > 1 ? 's' : ''} (switched off)${bad.length ? ' · not imported: ' + bad.join(' · ') : ''}` : 'Nothing imported – ' + bad.join(' · '));
+  }
+
   function wire() {
-    $('mpClose').onclick = window.closeModels;
+    $('mImp').onclick = () => $('mFile').click();
+    $('mFile').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) importFiles(f); };
     $('mAdd').onclick = async () => {
       if (dirty && !confirm('Discard unsaved changes?')) return;
       const r = await post('/api/models', { ...CAT.blank, enabled: false }); if (r.error) return say(r.error);
@@ -193,6 +246,7 @@
         for (const b of el.querySelectorAll('.tog')) b.onclick = () => { b.classList.toggle('on'); syncBlock(el); markDirty(); };
       }
       $('eSave').onclick = save;
+      $('eBt').onclick = () => { readEditor(); btPick = new Set([cur.id]); window.showPage('backtest'); runBt(); };
       const blank = () => ({ a: { signal: 'spotSigma', coin: 'self', fn: 'now', secs: 0 }, math: '', b: null, abs: false, op: '>=', vs: null, value: 1, not: false, hold: 0 });
       for (const b of document.querySelectorAll('[data-addc]')) b.onclick = () => { readEditor(); const p = b.dataset.addc;
         if (p === 'm') { if (cur.conditions.length >= CAT.limits.conditions) return say('At most ' + CAT.limits.conditions + ' conditions'); cur.conditions.push(blank()); }
@@ -203,6 +257,7 @@
         dirty = true; render(); };
       for (const b of document.querySelectorAll('[data-delg]')) b.onclick = () => { readEditor(); cur.anyOf.splice(+b.dataset.delg, 1); dirty = true; render(); };
       $('eAddG').onclick = () => { readEditor(); cur.anyOf ||= []; if (cur.anyOf.length >= CAT.limits.groups) return say('At most ' + CAT.limits.groups + ' groups'); cur.anyOf.push([blank(), blank()]); dirty = true; render(); };
+      $('eExp').onclick = exportModel;
       $('eDup').onclick = async () => {
         readEditor(); const copy = { ...structuredClone(cur), id: undefined, name: (cur.name + ' copy').slice(0, 40), enabled: false };
         const r = await post('/api/models', copy); if (r.error) return say(r.error); say('Copy added (switched off)'); await load(r.model.id);
@@ -213,28 +268,21 @@
         btPick.delete(cur.id); cur = null; say('Model removed'); await load(); window.loadSlow?.();
       };
     }
-    wireBt();
   }
   function wireBt() {
     for (const el of document.querySelectorAll('[data-bt]')) el.onchange = () => { el.checked ? btPick.add(el.dataset.bt) : btPick.delete(el.dataset.bt); };
     if ($('btDays')) $('btDays').onchange = () => { btDays = $('btDays').value; };
-    if ($('btRun')) $('btRun').onclick = async () => {
-      if (cur && $('eName')) readEditor();
-      const list = CAT.models.filter(m => btPick.has(m.id)).map(m => m.id === cur?.id ? cur : m);
-      if (!list.length) return say('Tick at least one model to test');
-      const r = await post('/api/backtest', { models: list, days: Number(btDays) }); if (r.error) return say(r.error);
-      await loadBt(); render();
-    };
-    if ($('btStop')) $('btStop').onclick = async () => { await post('/api/backtest/stop', {}); await loadBt(); render(); };
+    if ($('btRun')) $('btRun').onclick = runBt;
+    if ($('btStop')) $('btStop').onclick = async () => { await post('/api/backtest/stop', {}); await loadBt(); renderBt(); };
   }
 
   // refreshed from the main loop: only the backtest part, so typing in the editor is never disturbed
   let lastBt = '';
   window.modelsTick = async () => {
-    if (!open) return;
+    if (!open.bt) return;
     const s = typeof S !== 'undefined' ? S?.backtest : null; const key = JSON.stringify(s);
     if (key === lastBt) return; lastBt = key;
-    await loadBt(); const el = $('mbt'); if (el) { el.innerHTML = backtest(); wireBt(); }
+    await loadBt(); renderBt();
   };
   window.__modelsOk = true;
 })();

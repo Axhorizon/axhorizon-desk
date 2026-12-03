@@ -1,5 +1,5 @@
 // Tests for the user-model rules (lib/models.mjs) and the backtest on a tiny synthetic recording.
-import { validate, evaluate, signalValues, blankModel, ModelBook, carry, cond, term, frameSource, publicWait, lookback, condText } from '../lib/models.mjs';
+import { validate, evaluate, signalValues, blankModel, ModelBook, carry, cond, term, frameSource, publicWait, lookback, condText, marketActivity } from '../lib/models.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -87,6 +87,8 @@ ok(book.enabled().some(x => x.id === 'ax_abc' && x.locked) && !readFileSync(join
 let threw = false; try { book.remove('ax_abc'); } catch { threw = true; }
 book.upsert({ id: 'ax_abc', enabled: false });
 ok(threw && !book.enabled().some(x => x.id === 'ax_abc') && book.get('ax_abc').conditions.length === 4, 'member models cannot be removed, only switched off');
+book.setRemote([{ ...m, id: 'good', name: 'Good', enabled: true }, { ...m, id: 'newer', name: 'Newer', conditions: [{ signal: 'signalFromTheFuture', op: '>=', value: 1 }] }]);
+ok(book.remote.length === 1 && book.remote[0].id === 'ax_good', 'a member model this version cannot read is left out, the others still load');
 book.setRemote([]);
 ok(!book.get('ax_abc'), 'sign-out removes member models');
 
@@ -262,6 +264,33 @@ ok(threw, 'settings: out-of-range values are refused');
   const r2b = JSON.parse(l2[l2.length - 1]).result.models[mx.id];
   const btcB = r2b.last.filter(x => x.asset === 'btc');
   ok(btcB.length === 1 && btcB[0].start === 2000100 && btcB[0].rem <= 215 && btcB[0].rem >= 213, "backtest: reads another coin's change over 20 s inside the round");
+}
+
+// ---- market activity (average size of every coin's 5-minute moves over the last N finished rounds)
+{
+  const K = new Map(), S = 3000000;
+  // two coins, 36 rounds back: coin a moves 10 bps every round, coin b 30 bps (alternating up / down)
+  for (let i = 0; i <= 36; i++) { K.set('a|' + (S - 300 * i), 100 * (i % 2 ? 1.001 : 1)); K.set('b|' + (S - 300 * i), 50 * (i % 2 ? 1.003 : 1)); }
+  const get = (x, s) => K.get(x + '|' + s) ?? null;
+  const v = marketActivity(get, ['a', 'b'], S, 36);
+  ok(v != null && Math.abs(v - 20) < 0.2, 'marketActivity: average of 10 and 30 bps moves is ~20 bps');
+  ok(marketActivity(get, ['a', 'b'], S, 36) === marketActivity(get, ['a', 'b'], S), 'marketActivity: 36 rounds is the default');
+  const sparse = (x, s) => s > S - 300 * 10 ? get(x, s) : null;
+  ok(marketActivity(sparse, ['a', 'b'], S, 36) == null, 'marketActivity: null with less than 60 % of the moves');
+  const sv = signalValues({ remaining: 200, activity3h: 18.5 }, 'Up', 0.07);
+  ok(sv.activity3h === 18.5 && signalValues({ remaining: 200 }, 'Down', 0.07).activity3h === null, 'signalValues: activity3h is the same for both sides, null when unknown');
+}
+
+{ // model status: why a model is resting, from its market-wide rules only
+  const { restingReason, usMarketHours } = await import('../lib/models.mjs');
+  const rm = validate({ ...blankModel(1), conditions: [cond('price', '>=', 0.7), cond('activity3h', '<=', 30)], anyOf: [[cond('hourUtc', '<', 13), cond('hourUtc', '>=', 17)]] });
+  const at = (d, h) => Date.UTC(2026, 11, d, h) / 1000, vals = (t, act) => { const x = new Date(t * 1000); return { hourUtc: x.getUTCHours(), weekday: ((x.getUTCDay() + 6) % 7) + 1, activity3h: act }; };
+  ok(usMarketHours(at(3, 15)) && !usMarketHours(at(3, 3)) && !usMarketHours(at(5, 15)), 'US market hours: Thursday 10:00 New York yes, night no, Saturday no');
+  ok(restingReason(rm, vals(at(3, 3), 15), at(3, 3)) === null, 'status: calm market at night → active (the price rule is left out)');
+  ok(restingReason(rm, vals(at(3, 3), 38), at(3, 3)) === 'unstable market', 'status: busy market → resting (unstable market)');
+  ok(restingReason(rm, vals(at(3, 15), 15), at(3, 15)) === 'US market hours', 'status: inside the hour pause on a weekday → resting (US market hours)');
+  ok(restingReason(rm, vals(at(5, 15), 15), at(5, 15)) === 'outside its hours', 'status: the same hours on a Saturday → resting (outside its hours)');
+  ok(restingReason(rm, vals(at(3, 3), null), at(3, 3)) === null, 'status: no activity value yet → not called resting');
 }
 
 try { st.db.close(); } catch {}

@@ -86,9 +86,9 @@ function createWindow() {
     child.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(URL + 'chart.html')) { e.preventDefault(); if (!url.startsWith(URL)) shell.openExternal(url); } });
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(URL)) { e.preventDefault(); shell.openExternal(url); } });
-  // CSV export: save dialog instead of navigating away.
+  // CSV and model exports: save dialog instead of navigating away.
   win.webContents.session.on('will-download', (e, item) => {
-    item.setSaveDialogOptions({ title: 'Save trades', defaultPath: path.join(app.getPath('documents'), item.getFilename()) });
+    item.setSaveDialogOptions({ title: /\.axmodel\.json$/.test(item.getFilename()) ? 'Export model' : 'Save trades', defaultPath: path.join(app.getPath('documents'), item.getFilename()) });
   });
   win.on('close', e => {
     if (quitting) return;
