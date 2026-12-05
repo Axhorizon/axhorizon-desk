@@ -293,6 +293,94 @@ ok(threw, 'settings: out-of-range values are refused');
   ok(restingReason(rm, vals(at(3, 3), null), at(3, 3)) === null, 'status: no activity value yet → not called resting');
 }
 
+// ---- highest limit (order.maxLimit) and the early exit (paper + backtest)
+{
+  const base = { ...blankModel(1), side: 'spot', window: { from: 215, to: 170 }, conditions: [cond('price', '<=', 0.7)] };
+  const hl = validate({ ...base, order: { ...base.order, stake: 6, maxPrice: 0.65, maxLimit: 0.68, extraCents: 3, confirmSeconds: 0 } });
+  ok(hl.order.maxLimit === 0.68 && hl.exit.on === false, 'highest limit is kept; exit is off unless set');
+  ok(validate({ ...base, order: { ...base.order, maxPrice: 0.65, maxLimit: '' } }).order.maxLimit === null
+    && validate({ ...base, order: { ...base.order, maxPrice: 0.65, maxLimit: 0.6 } }).order.maxLimit === null, 'empty or below the max price = no highest limit');
+  ok(bad(x => ({ ...x, order: { ...x.order, maxPrice: 0.65, maxLimit: 1.2 } })), 'highest limit above 0.99 is rejected');
+  ok(bad(x => ({ ...x, exit: { on: true, from: 400 } })) && bad(x => ({ ...x, exit: { on: true, maxBid: 0 } })) && bad(x => ({ ...x, exit: { on: true, from: 60, to: 90 } })), 'exit values out of range are rejected');
+  const dd = (ask) => ({ ...d, bookUp: bk(ask - 0.01, ask) });
+  const a = evaluate(hl, dd(0.64), { rate: 0.07, tick: 0.01 }), b2 = evaluate(hl, dd(0.67), { rate: 0.07, tick: 0.01 });
+  const old = evaluate(validate({ ...base, order: { ...base.order, maxPrice: 0.65, extraCents: 3, confirmSeconds: 0 } }), dd(0.64), { rate: 0.07, tick: 0.01 });
+  ok(a.go && String(a.limit) === '0.67' && old.go && String(old.limit) === '0.65', 'limit may go above the max price up to the highest limit (0.64 + 3 c = 0.67; without it 0.65)');
+  ok(!b2.go, 'the max price still caps the ask a signal accepts');
+  const { minStakeFor } = await import('../lib/live.mjs');
+  ok(minStakeFor(Math.max(hl.order.maxPrice, hl.order.maxLimit)) > minStakeFor(0.65), 'Live minimum stake follows the highest limit');
+
+  // store: an early sale, then settlement and paper cash
+  const s2 = new Store(join(dir, 'sell.sqlite'));
+  s2.run('INSERT INTO rounds(id, name, started_at, starting_balance, config) VALUES (1, ?, 0, 100, ?)', 't', '{}');
+  s2.addTrade({ round_id: 1, mode: 'paper', bot: '5m', asset: 'btc', profile: 'p', slug: 'x', condition: 'c1', question: 'q', side: 'Up', token: 'tk', opened_at: 1, expiry: 2, decision_ask: 0.6, avg_price: 0.6, shares: 10, cost: 6, fees: 0, p_model: null, p_market: null, edge: null, remaining: 120 });
+  const id = s2.one('SELECT id FROM trades').id;
+  s2.sellTrade(id, 10, 1.5, 3);
+  ok(Math.abs(s2.paperCash(1, 'p') - (100 - 6 + 1.5)) < 1e-9, 'paper cash counts the sale before the market settles');
+  s2.settleTrade(id, true, 4);
+  const tr = s2.one('SELECT payout, pnl, won FROM trades WHERE id=?', id);
+  ok(Math.abs(tr.payout - 1.5) < 1e-9 && Math.abs(tr.pnl + 4.5) < 1e-9 && Math.abs(s2.paperCash(1, 'p') - 95.5) < 1e-9, 'a sold buy settles at the sale only (won market pays nothing more for sold shares)');
+  s2.db.close();
+
+  // backtest: buy Up at 0.60, our bid falls to 0.15 at 75 s left → sold at once (any time in the window); market ends Down
+  const tp3 = join(dir, 'tape3.sqlite'), db3 = join(dir, 'desk3.sqlite'), T3 = new DatabaseSync(tp3);
+  T3.exec('CREATE TABLE tape(t REAL, asset TEXT, start INTEGER, rem REAL, k REAL, ksrc TEXT, cl REAL, cl_age REAL, bin REAL, mom_bps REAL, mom_z REAL, sigma REAL, p_up REAL, mid_up REAL, bid_up REAL, ask_up REAL, bid_dn REAL, ask_dn REAL, rate REAL, tick REAL, book TEXT, wait TEXT)');
+  const i3 = T3.prepare('INSERT INTO tape VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  const start = 3000000, Bin = JSON.stringify({ ua: [[0.60, 600]], ub: [[0.59, 600]], da: [[0.42, 400]], db: [[0.40, 400]] }), Bout = JSON.stringify({ ua: [[0.17, 600]], ub: [[0.15, 1000]], da: [[0.86, 400]], db: [[0.84, 400]] });
+  for (let rem = 215; rem >= 40; rem -= 0.5) { const late = rem <= 75; i3.run(start + 300 - rem, 'btc', start, rem, 100, 'official', late ? 99.9 : 100.2, 1, null, 3, 1, 1e-4, 0.6, late ? 0.16 : 0.595, late ? 0.15 : 0.59, late ? 0.17 : 0.6, late ? 0.84 : 0.4, late ? 0.86 : 0.42, 0.07, 0.01, late ? Bout : Bin, null); }
+  const D3 = new DatabaseSync(db3);
+  D3.exec("CREATE TABLE markets(slug TEXT PRIMARY KEY, asset TEXT, kind TEXT, start REAL, expiry REAL, condition TEXT, price_to_beat REAL, final_price REAL, own_opening REAL, outcome TEXT, resolved_at REAL)");
+  D3.prepare("INSERT INTO markets(slug, asset, kind, start, expiry, outcome) VALUES (?,?,?,?,?,?)").run('btc-updown-5m-' + start, 'btc', '5m', start, start + 300, 'Down');
+  T3.close(); D3.close();
+  const withExit = { ...hl, id: 'withexit', exit: { on: true, from: 299, to: 5, maxBid: 0.2, share: 0.5 } }, late = { ...hl, id: 'late', exit: { on: true, from: 30, to: 5, maxBid: 0.2, share: 0.5 } }, noExit = { ...hl, id: 'noexit' };
+  writeFileSync(join(dir, 'job3.json'), JSON.stringify({ models: [withExit, late, noExit], tape: tp3, db: db3 }));
+  const l3 = execFileSync(process.execPath, [join(ROOT, 'tools', 'backtest.mjs'), join(dir, 'job3.json')], { encoding: 'utf8' }).trim().split('\n');
+  const r3 = JSON.parse(l3[l3.length - 1]).result.models, x = r3.withexit, y = r3.noexit;
+  const sh = y.last[0].shares, want = -y.cost + sh * (0.15 - 0.07 * 0.15 * 0.85);
+  ok(y.trades === 1 && Math.abs(y.pnl + y.cost) < 1e-6, 'backtest without exit: the losing buy loses its whole cost');
+  ok(x.trades === 1 && x.sales === 1 && Math.abs(x.pnl - want) < 0.02 && x.pnl > y.pnl, `backtest exit: sold at 0.15 as soon as the bid fell (${x.pnl.toFixed(2)} vs ${y.pnl.toFixed(2)})`);
+  ok(r3.late.sales === 0 && Math.abs(r3.late.pnl - y.pnl) < 1e-9, 'backtest exit: nothing sold outside the sell window (tape ends at 0:40, window 0:30–0:05)');
+}
+
+// ---- time signals: hour in the chosen time zone (UTC ± hours) and US trading days (NYSE holidays)
+{
+  const { timeValues, nyseOpenDay, setUtcOffset } = await import('../lib/models.mjs');
+  const T = (y, mo, d, h) => Date.UTC(y, mo - 1, d, h) / 1000;
+  setUtcOffset(1); const w1 = timeValues(T(2026, 12, 5, 14)).hourLocal; setUtcOffset(2); const s2 = timeValues(T(2027, 6, 1, 13)).hourLocal;
+  setUtcOffset(-5); const ny = timeValues(T(2026, 12, 5, 3)).hourLocal; setUtcOffset(5.5); const ind = timeValues(T(2026, 12, 5, 20)).hourLocal;
+  ok(w1 === 15 && s2 === 15 && ny === 22 && ind === 1.5, `your time zone: UTC+1 → 15, UTC+2 → 15, UTC−5 wraps to the day before (22), UTC+5.5 wraps past midnight (1.5) – ${w1} ${s2} ${ny} ${ind}`);
+  setUtcOffset(1);
+  const closed = [[2026, 12, 25], [2026, 11, 26], [2027, 1, 1], [2027, 1, 18], [2027, 2, 15], [2027, 3, 26], [2027, 5, 31], [2027, 6, 18], [2027, 7, 5], [2027, 9, 6], [2027, 11, 25], [2027, 12, 24], [2026, 7, 3], [2026, 12, 5], [2026, 12, 6]];
+  const open = [[2026, 12, 7], [2026, 12, 24], [2026, 12, 31], [2027, 12, 31], [2027, 3, 29], [2026, 11, 27], [2027, 7, 2]];
+  const badC = closed.filter(x => nyseOpenDay(...x)), badO = open.filter(x => !nyseOpenDay(...x));
+  ok(!badC.length, 'NYSE closed: holidays incl. observed ones and weekends ' + badC.join(' '));
+  ok(!badO.length, 'NYSE open: ordinary days, 24/31 Dec, the day after Thanksgiving, 31 Dec 2027 (New Year on a Saturday) ' + badO.join(' '));
+  ok(timeValues(T(2026, 12, 25, 15)).usTradingDay === 0 && timeValues(T(2026, 12, 23, 15)).usTradingDay === 1 && timeValues(T(2026, 12, 26, 3)).usTradingDay === 0, 'US trading day follows the New York date');
+  const { restingReason } = await import('../lib/models.mjs');
+  const hm = validate({ ...blankModel(1), conditions: [cond('hourLocal', '>=', 15), cond('hourLocal', '<', 21), cond('usTradingDay', '>=', 1)] });
+  ok(restingReason(hm, timeValues(T(2026, 12, 25, 16)), T(2026, 12, 25, 16)) === 'US market closed today' && restingReason(hm, timeValues(T(2026, 12, 23, 16)), T(2026, 12, 23, 16)) === null
+    && restingReason(hm, timeValues(T(2026, 12, 23, 10)), T(2026, 12, 23, 10)) === 'outside its hours', 'status: Christmas → "US market closed today", a weekday at 17:00 → active, 11:00 → outside its hours');
+  setUtcOffset(0);
+}
+
+// ---- live engine: the exit checks every tick inside the sell window and sells once
+{
+  const { FiveMinEngine } = await import('../lib/fivemin.mjs');
+  const em = validate({ ...blankModel(1), exit: { on: true, from: 240, to: 5, maxBid: 0.2, share: 0.5 } });
+  const calls = [], openTrade = { id: 7, side: 'Up', token: 'tk', shares: 10, cost: 6 };
+  const eng = { models: { enabled: () => [em, { ...em, id: 'locked', locked: true }] }, store: { one: () => openTrade },
+    sell: (s, m, t, bid, rem) => { calls.push([m.id, bid, rem]); return Promise.resolve(true); } };
+  const s = { spec: { slug: 'btc-updown-5m-1', condition: 'c' } }, tick = (rem, bid) => FiveMinEngine.prototype.checkExits.call(eng, s, { remaining: rem, bookUp: { bid } }, { id: 1 });
+  tick(250, 0.1); tick(200, 0.5);
+  ok(calls.length === 0, 'exit: nothing before the sell window or while the bid is above the price');
+  tick(150, 0.18);
+  ok(calls.length === 1 && calls[0][0] === em.id && calls[0][1] === 0.18 && calls[0][2] === 150, 'exit: sells the first moment inside the window the bid is at or below the price (not a fixed time)');
+  await new Promise(r => setTimeout(r, 5)); tick(140, 0.1); tick(100, 0.05);
+  ok(calls.length === 1, 'exit: one sale per market; Axhorizon (locked) models are never sold');
+  s.spec = { slug: 'btc-updown-5m-2', condition: 'c2' }; tick(3, 0.1);
+  ok(calls.length === 1, 'exit: nothing after the window ends');
+}
+
 try { st.db.close(); } catch {}
 try { rmSync(dir, { recursive: true, force: true }); } catch {}
 console.log(`${pass} passed, ${fail} failed`);

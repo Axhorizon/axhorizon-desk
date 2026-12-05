@@ -59,6 +59,7 @@
 .card h5, .mbt h5 { margin: 0 0 8px; font: 600 11px var(--sans); color: var(--text); text-transform: uppercase; letter-spacing: .05em; }
 .mbt h4 { margin: 4px 0 8px; font: 600 12px var(--sans); text-transform: uppercase; letter-spacing: .06em; }
 .mbt h5 { margin-top: 14px; }
+.card h5.sub { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .mpanel input, .mpanel select { background: var(--panel2); color: var(--text); border: 1px solid var(--line2); border-radius: 3px; font: 12px var(--mono); padding: 5px 7px; }
 .mpanel select { font-family: var(--sans); }
 .mpanel label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); font-size: 11px; }

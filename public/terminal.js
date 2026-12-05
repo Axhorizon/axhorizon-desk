@@ -572,6 +572,10 @@ function matrix() {
   const a = (S.assets || []).find(x => x.asset === sel); if (!a) { $('matrix').innerHTML = ''; return; }
   const on = pageModels(), full = window.MODEL_FULL || {};
   $('mxnote').textContent = PAGE === 'live' ? 'the Live models\' rules on this coin, right now' : 'each model\'s rules on this coin, right now';
+  // Two columns filled top to bottom: the left column takes the first half of the models, the right one the rest
+  // (4 models: 1 3 / 2 4; 10 models: 1 6 / 2 7 / … / 5 10). One model uses the whole width.
+  const rows = Math.ceil(on.length / 2), mx = $('matrix');
+  mx.classList.toggle('two', on.length > 1); mx.style.gridTemplateRows = on.length > 1 ? `repeat(${rows}, auto)` : '';
   if (!on.length) { $('matrix').innerHTML = `<div class="dim pad">${PAGE === 'live' ? 'No model on Live – tick one under Live control.' : 'No model switched on.'}</div>`; }
   else $('matrix').innerHTML = on.map(m => {
     const p = a.profiles?.[m.id], fm = full[m.id], v = p?.values || {};
@@ -669,6 +673,20 @@ document.querySelector('footer .tabbar').addEventListener('click', e => { const 
   for (const x of document.querySelectorAll('footer .tb')) x.classList.toggle('on', x === b);
   $('tab-trades').hidden = btab !== 'trades'; $('tab-results').hidden = btab !== 'results'; $('trFilters').hidden = btab !== 'trades'; $('resnote').hidden = btab !== 'results'; });
 trChips();
+// Drag the top edge of the rule checks to give them more or less room under the chart; the height is remembered.
+// Double-click: back to the automatic height (as tall as the checks need, at most about half the window).
+(() => {
+  const b = $('below'), h = $('mrsz'), MIN = 80;
+  const max = () => Math.max(MIN, b.parentElement.getBoundingClientRect().height - 200 - 60);
+  const set = px => { b.style.setProperty('--mh', Math.round(Math.min(max(), Math.max(MIN, px))) + 'px'); b.classList.add('sized'); requestAnimationFrame(drawChart); };
+  const saved = Number(store.get('checksH')); if (saved) set(saved);
+  let y0 = 0, h0 = 0;
+  const move = e => set(h0 + (y0 - e.clientY));
+  const up = () => { h.classList.remove('drag'); document.body.classList.remove('resizing'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); store.set('checksH', parseInt(getComputedStyle(b).height)); };
+  h.addEventListener('pointerdown', e => { e.preventDefault(); y0 = e.clientY; h0 = b.getBoundingClientRect().height; h.classList.add('drag'); document.body.classList.add('resizing'); addEventListener('pointermove', move); addEventListener('pointerup', up); });
+  h.addEventListener('dblclick', () => { b.style.removeProperty('--mh'); b.classList.remove('sized'); store.set('checksH', ''); requestAnimationFrame(drawChart); });
+  addEventListener('resize', () => { const v = parseInt(b.style.getPropertyValue('--mh')); if (v > max()) set(max()); });
+})();
 // Drag the top edge of the bottom pane to make the list longer or shorter; the height is remembered.
 (() => {
   const f = document.querySelector('footer.results'), h = $('rsz'), MIN = 90;

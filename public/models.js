@@ -81,7 +81,14 @@
         <div class="card"><h5>4 · Order</h5>
           <div class="rowg"><label>Stake $<input id="oStake" type="number" min="1" step="1" value="${m.order.stake}"></label><label>Max price<input id="oMax" type="number" min="0.02" max="0.99" step="0.01" value="${m.order.maxPrice}"></label></div>
           <div class="rowg"><label>Limit + cents<input id="oExtra" type="number" min="0" max="20" step="1" value="${m.order.extraCents}"></label><label>Signal must hold (s)<input id="oConf" type="number" min="0" max="30" step="1" value="${m.order.confirmSeconds}"></label></div>
-          <div class="rowg"><label>Take up to % of each level<input id="oFill" type="number" min="1" max="100" step="1" value="${Math.round(m.order.fillShare * 100)}"></label><label>Minimum $<input id="oMin" type="number" min="0" step="1" value="${m.order.minSpend}"></label></div></div>
+          <div class="rowg"><label>Take up to % of each level<input id="oFill" type="number" min="1" max="100" step="1" value="${Math.round(m.order.fillShare * 100)}"></label><label>Minimum $<input id="oMin" type="number" min="0" step="1" value="${m.order.minSpend}"></label></div>
+          <div class="rowg"><label>Highest limit (empty = max price)<input id="oMaxLim" type="number" min="0.02" max="0.99" step="0.01" value="${m.order.maxLimit ?? ''}"></label><label></label></div>
+          <div class="note">Max price caps the ask a signal accepts. Highest limit lets the order itself go higher (e.g. max price 0.65, limit + 3 cents, highest limit 0.68), so a fast-moving signal still fills. In Live the minimum stake follows the highest limit.</div>
+          <h5 class="sub">Exit (paper and backtest)</h5>
+          <div class="rowg"><label class="chk"><input id="xOn" type="checkbox" ${m.exit?.on ? 'checked' : ''}> Sell a losing buy</label><label>If our best bid is at or below<input id="xBid" type="number" min="0.01" max="0.99" step="0.01" value="${m.exit?.maxBid ?? 0.2}"></label></div>
+          <div class="rowg"><label>Sell window from (m:ss left)<input id="xFrom" value="${mmss(m.exit?.from ?? 299)}"></label><label>until (m:ss left)<input id="xTo" value="${mmss(m.exit?.to ?? 5)}"></label></div>
+          <div class="rowg"><label>Take up to % of each bid level<input id="xShare" type="number" min="1" max="100" step="1" value="${Math.round((m.exit?.share ?? 0.5) * 100)}"></label><label></label></div>
+          <div class="note">Any time inside the sell window after the buy: the first moment our side's best bid is at or below the price, the open paper buy is sold into the bids (what does not sell settles as usual). 4:59 to 0:05 = any time in the round. Live buys are not sold.</div></div>
         <div class="card"><h5>5 · Risk</h5>
           <div class="rowg"><label>Daily stop $ (0 = off)<input id="rStop" type="number" min="0" step="1" value="${m.risk.dailyStopUsd}"></label><label>Max buys a day (0 = off)<input id="rMax" type="number" min="0" step="1" value="${m.risk.maxBuysPerDay}"></label></div>
           <div class="rowg"><label>Rest after the stop, hours (0 = until midnight)<input id="rRest" type="number" min="0" max="72" step="1" value="${m.risk.restHours || 0}"></label><label></label></div>
@@ -163,7 +170,8 @@
     const blocks = [...document.querySelectorAll('#medit .cb')];
     cur.conditions = blocks.filter(el => el.dataset.path.startsWith('m.')).map(readBlock);
     cur.anyOf = (cur.anyOf || []).map((g, gi) => blocks.filter(el => el.dataset.path.startsWith('g.' + gi + '.')).map(readBlock));
-    cur.order = { stake: +$('oStake').value, maxPrice: +$('oMax').value, extraCents: +$('oExtra').value, confirmSeconds: +$('oConf').value, carrySeconds: +$('eCarry').value, fillShare: +$('oFill').value / 100, minSpend: +$('oMin').value };
+    cur.order = { stake: +$('oStake').value, maxPrice: +$('oMax').value, extraCents: +$('oExtra').value, confirmSeconds: +$('oConf').value, carrySeconds: +$('eCarry').value, fillShare: +$('oFill').value / 100, minSpend: +$('oMin').value, maxLimit: $('oMaxLim').value === '' ? null : +$('oMaxLim').value };
+    cur.exit = { on: $('xOn').checked, from: toSec($('xFrom').value), to: toSec($('xTo').value), maxBid: +$('xBid').value, share: +$('xShare').value / 100 };
     cur.risk = { dailyStopUsd: +$('rStop').value, maxBuysPerDay: +$('rMax').value, restHours: +$('rRest').value };
   }
   const markDirty = () => { dirty = true; const b = $('eSave'); if (b) b.textContent = 'Save changes ●'; };

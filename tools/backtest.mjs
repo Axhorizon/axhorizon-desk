@@ -6,12 +6,13 @@
 // {"progress":…} while running and {"result":…} at the end. Reads one sequential pass of the tape.
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { evaluate, carry, validate, frameSource, lookback, restState, marketActivity, ASSETS } from '../lib/models.mjs';
+import { evaluate, carry, validate, frameSource, lookback, restState, marketActivity, ASSETS, setUtcOffset } from '../lib/models.mjs';
 import { feePerShare } from '../lib/util.mjs';
 
 // The job comes from a file, or from stdin when the path is '-' (Model health passes locked models that way, never via disk).
 const job = JSON.parse(readFileSync(process.argv[2] === '-' ? 0 : process.argv[2], 'utf8'));
 const models = job.models.map(validate);
+setUtcOffset(job.utcOffset ?? 0);   // the user's time zone (Settings → Time), for 'Hour of day (your time zone)'
 const out = x => process.stdout.write(JSON.stringify(x) + '\n');
 const SETTLE = 180, LATENCY = 0.8, MAX_ATTEMPTS = 3;
 
@@ -35,6 +36,26 @@ function fill(rows, i, side, limit, stake, share, minCost) {
   }
   return shares > 0 && cost >= minCost ? { cost, shares } : null;
 }
+// Early exit (the model's Exit setting), the same rule as live paper: on every frame after the buy while the round has
+// between exit.from and exit.to seconds left, the first time our side's best bid is at or below exit.maxBid, sell into
+// the bids ~0.8 s later, taking exit.share of each level. Returns the shares sold and the proceeds after fees.
+function exitSale(m, rows, i, side, shares, rate) {
+  const x = m.exit; if (!x?.on) return { sold: 0, proceeds: 0 };
+  for (let k = i + 1; k < rows.length; k++) {
+    const r = rows[k]; if (r.remaining > x.from) continue; if (r.remaining < x.to) break;
+    const bid = (side === 'Up' ? r.bookUp : r.bookDown)?.bid;
+    if (bid == null || bid > x.maxBid + 1e-9) continue;
+    let j = k; while (j < rows.length - 1 && rows[j].t < r.t + LATENCY) j++;
+    const bids = [...((side === 'Up' ? rows[j].bookUp : rows[j].bookDown)?.bids || [])].sort((a, b) => b[0] - a[0]);
+    let sold = 0, proceeds = 0;
+    for (const [p, size] of bids) {
+      const q = Math.floor(Math.min(size * x.share, shares - sold) * 100) / 100; if (q <= 0) continue;
+      sold += q; proceeds += q * (p - feePerShare(rate ?? 0.07, p)); if (shares - sold < 0.01) break;
+    }
+    return { sold, proceeds };
+  }
+  return { sold: 0, proceeds: 0 };
+}
 // One market, one model: the first confirmed signal that fills.
 function runMarket(m, mk, outcome, peers) {
   const rows = mk.frames, s = { spec: { rate: mk.rate, tick: mk.tick, lite: true } };
@@ -53,8 +74,9 @@ function runMarket(m, mk, outcome, peers) {
     const f = fill(rows, i, ev.side, limit, ev.stake, m.order.fillShare, Math.min(m.order.minSpend, ev.stake * 0.98));
     attempts++;
     if (!f) { if (attempts >= MAX_ATTEMPTS) return null; conf = null; continue; }
-    const won = ev.side === outcome;
-    return { t: r.t, rem: r.remaining, side: ev.side, ask: ev.ask, avg: f.cost / f.shares, cost: f.cost, shares: f.shares, won, pnl: (won ? f.shares : 0) - f.cost };
+    const won = ev.side === outcome, ex = exitSale(m, rows, i, ev.side, f.shares, mk.rate);
+    return { t: r.t, rem: r.remaining, side: ev.side, ask: ev.ask, avg: f.cost / f.shares, cost: f.cost, shares: f.shares, won,
+      sold: ex.sold, pnl: ex.proceeds + (won ? f.shares - ex.sold : 0) - f.cost };
   }
   return null;
 }
@@ -71,7 +93,7 @@ const kMap = new Map(desk.prepare("SELECT asset, start, COALESCE(price_to_beat, 
 const actCache = new Map();
 const activityAt = start => { if (!actCache.has(start)) actCache.set(start, marketActivity((a, s) => kMap.get(a + '|' + s) ?? null, ASSETS, start)); return actCache.get(start); };
 // Rows needed per round: the longest window start plus the longest look-back (inside the round), down to the last entry.
-const HI = Math.min(300, Math.max(...models.map(m => m.window.from + lookback(m)))) + 15, LO = Math.min(...models.map(m => m.window.to - (m.order.carrySeconds || 0))) - 2;
+const HI = Math.min(300, Math.max(...models.map(m => m.window.from + lookback(m)))) + 15, LO = Math.min(...models.map(m => Math.min(m.window.to - (m.order.carrySeconds || 0), m.exit?.on ? m.exit.to : 999))) - 2;
 const from = job.from || 0, to = job.to || 1e12;
 const cand = Object.fromEntries(models.map(m => [m.id, []])), buf = new Map();   // start → Map(asset → rows)
 let markets = 0, rowsN = 0; const t0 = Date.now();
@@ -137,7 +159,7 @@ for (const m of models) {
   const n = taken.length, wins = taken.filter(x => x.won).length, cost = taken.reduce((s, x) => s + x.cost, 0), pnl = taken.reduce((s, x) => s + x.pnl, 0);
   let eq = 0, peak = 0, dd = 0; for (const x of taken) { eq += x.pnl; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); }
   const dv = Object.values(days);
-  result.models[m.id] = { name: m.name, color: m.color, trades: n, wins, winRate: n ? wins / n : null, cost, pnl, roi: cost ? pnl / cost : null,
+  result.models[m.id] = { name: m.name, color: m.color, trades: n, wins, winRate: n ? wins / n : null, sales: taken.filter(x => x.sold > 0).length, cost, pnl, roi: cost ? pnl / cost : null,
     daysPlus: dv.filter(x => x.pnl > 0).length, daysTraded: dv.filter(x => x.n).length, worstDay: dv.length ? Math.min(...dv.map(x => x.pnl)) : 0, maxDrawdown: dd,
     days: Object.entries(days).sort().map(([d, x]) => ({ day: d, ...x })),
     last: taken.slice(-300).reverse().map(x => ({ ...x, cost: +x.cost.toFixed(2), shares: +x.shares.toFixed(2), avg: +x.avg.toFixed(3), pnl: +x.pnl.toFixed(2) })) };

@@ -96,6 +96,11 @@ A model is a set of rules – no code:
    Models saved by earlier versions (one signal against one number) load unchanged.
 4. **Order** – stake, max price, limit + cents, how long the signal must hold, share of each book level, minimum $,
    and follow-on: a signal that began inside the window may still buy up to N s after it closes while it holds unbroken on the same side.
+   Highest limit (optional): the order's limit may go above the max price up to this (max price 0.65 + 3 cents, highest
+   limit 0.68); the max price still caps the ask a signal accepts.
+   Exit (paper and backtest): sell a losing buy - inside a sell window (m:ss left, e.g. 4:59 to 0:05 = any time), the first
+   moment our side's best bid is at or below a price, the open paper buy is sold into the bids (a share of each level);
+   what does not sell settles as usual. Live buys are not sold.
 5. **Risk** – daily stop (no new buys once today's settled result ≤ −X $, Stockholm day, per paper / Live), optionally followed by a rest of N hours from the moment it is hit, and max buys a day.
 
 Models can be added, duplicated, edited, switched on/off and removed. Each model has its own paper bankroll.
@@ -122,7 +127,7 @@ fill-or-kill orders for the models ticked for Live; the other switched-on models
 Safety: one order at a time, never a retry of a real order, limits per model and in total, Live off after every
 restart, a pause after 3 orders in a row without an answer – lifted automatically (at most 3 times a day) once
 Polymarket confirms none of them filled; a found fill keeps the pause until it is checked by hand.
-The stake must cover Polymarket's minimum of 5 shares at the model's max price.
+The stake must cover Polymarket's minimum of 5 shares at the model's max price (its highest limit, when set).
 
 ## Health
 

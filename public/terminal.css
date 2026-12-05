@@ -257,3 +257,18 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .chip.upd { color: var(--info); border-color: #24406b; cursor: pointer; } .chip.upd .dot { background: var(--info); }
 .upd-on { color: var(--info); }
 .updbar { height: 4px; border-radius: 2px; background: var(--line2); overflow: hidden; margin: 6px 0 4px; } .updbar i { display: block; height: 100%; background: var(--info); }
+
+/* rule checks: drag handle on the top edge (height remembered), models in two columns filled top to bottom */
+.below { position: relative; max-height: 50vh; min-height: 80px; }
+.below.sized { height: var(--mh); max-height: none; }
+.below .matrix, .below .book { min-height: 0; overflow: auto; }
+.matrix { display: flex; flex-direction: column; }
+.matrix > .ph { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+#matrix.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: column; column-gap: 18px; }
+#matrix.two .mxm { min-width: 0; }
+#matrix.two .mx td:first-child, #matrix.two .mx th:first-child { width: auto; }
+#matrix.two .mx td:nth-child(2) { width: 84px; }
+#matrix.two .mx td:last-child, #matrix.two .mx th:last-child { width: 28px; }
+#matrix.two .mxh b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+#matrix.two .mxh .dec { max-width: 55%; flex: 0 1 auto; }
+#matrix.two .mxh .dec span { display: block; overflow: hidden; text-overflow: ellipsis; }

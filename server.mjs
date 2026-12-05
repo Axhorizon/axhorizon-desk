@@ -14,7 +14,7 @@ import { Tape } from './lib/tape.mjs';
 import { RedundantBooks } from './lib/clobws.mjs';
 import { LiveBroker } from './lib/live.mjs';
 import { SETTINGS, applySettings } from './lib/settings.mjs';
-import { ModelBook, SIGNALS, SIDES, OPS, FNS, MATH, COINS, LIMITS, blankModel, validate } from './lib/models.mjs';
+import { ModelBook, SIGNALS, SIDES, OPS, FNS, MATH, COINS, LIMITS, blankModel, validate, setUtcOffset } from './lib/models.mjs';
 import * as pm from './lib/polymarket.mjs';
 import { stats, equity } from './lib/analysis.mjs';
 import { now, errText } from './lib/util.mjs';
@@ -40,6 +40,7 @@ const merge = (a, b) => {
 const cfgPath = join(HOME, 'config.json');
 if (!existsSync(cfgPath)) writeFileSync(cfgPath, JSON.stringify(DEFAULTS, null, 2));
 const fileCfg = merge(DEFAULTS, JSON.parse(readFileSync(cfgPath, 'utf8')));
+setUtcOffset(fileCfg.utcOffset);
 const abs = p => isAbsolute(p) ? p : join(HOME, p);
 mkdirSync(join(HOME, 'data'), { recursive: true });
 
@@ -94,7 +95,8 @@ function stopLive(why) {
 }
 // Phone link (Live page → Live control → Phone link): a token-protected page on this PC, reached from the phone through
 // the fixed Axhorizon link (m.axhorizon.se, while signed in) or, as backup, a Cloudflare quick tunnel.
-const phone = startPhone({ root: ROOT, home: HOME, port: fileCfg.phonePort || 8812, live, five, assets: ASSETS, store, models, log, stopLive });
+const phone = startPhone({ root: ROOT, home: HOME, port: fileCfg.phonePort || 8812, live, five, assets: ASSETS, store, models, log, stopLive,
+  statusOf: m => modelStatus(m), liveTotals: () => results().live.models });
 const tunnel = new Tunnel({ port: phone.port, log });
 const relay = new Relay({ phonePort: phone.port, dataDir: join(HOME, 'data'), log,
   getTicket: desk => account.call('/v1/relay', { method: 'POST', body: JSON.stringify({ desk }) }) });
@@ -209,7 +211,7 @@ const bt = {
     const tapeFile = abs(fileCfg.backtestTape), db = abs(fileCfg.backtestDb);
     if (!existsSync(tapeFile)) throw new Error('No recording in that file yet – start the recording on the Backtest page');
     const jobFile = join(HOME, 'data', 'backtest-job.json');
-    writeFileSync(jobFile, JSON.stringify({ models: list, tape: tapeFile, db, from, to }));
+    writeFileSync(jobFile, JSON.stringify({ models: list, tape: tapeFile, db, from, to, utcOffset: fileCfg.utcOffset }));
     Object.assign(this, { status: 'running', progress: null, result: null, error: null, started: now(), ids: list.map(m => m.id) });
     const p = spawn(process.execPath, [join(ROOT, 'tools', 'backtest.mjs'), jobFile], { cwd: ROOT, windowsHide: true });
     this.proc = p; let buf = '', err = '';
@@ -237,7 +239,7 @@ const health = {
     if (this.proc) return false;
     const list = models.all().filter(m => m.enabled !== false);
     const tapeFile = abs(fileCfg.backtestTape);
-    const job = { models: list, db: abs(fileCfg.backtestDb), tape: existsSync(tapeFile) ? tapeFile : null, cache: join(HOME, 'data', 'health-cache.json'), out: this.file,
+    const job = { models: list, db: abs(fileCfg.backtestDb), tape: existsSync(tapeFile) ? tapeFile : null, cache: join(HOME, 'data', 'health-cache.json'), out: this.file, utcOffset: fileCfg.utcOffset,
       liveLoss: Object.fromEntries(Object.entries(live.limits?.strategies || {}).map(([id, v]) => [id, v.maxDailyLoss ?? null])) };
     this.started = now(); this.error = null;
     const p = spawn(process.execPath, [join(ROOT, 'tools', 'health.mjs')], { cwd: ROOT, windowsHide: true });
@@ -382,7 +384,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/export.csv') {
       const mode = url.searchParams.get('mode') === 'live' ? 'live' : 'paper';
       const t = store.trades(round.id, mode);
-      const cols = ['id', 'mode', 'order_id', 'asset', 'profile', 'slug', 'side', 'opened_at', 'expiry', 'remaining', 'decision_ask', 'avg_price', 'shares', 'cost', 'fees', 'p_model', 'p_market', 'edge', 'settled_at', 'won', 'payout', 'pnl'];
+      const cols = ['id', 'mode', 'order_id', 'asset', 'profile', 'slug', 'side', 'opened_at', 'expiry', 'remaining', 'decision_ask', 'avg_price', 'shares', 'cost', 'fees', 'p_model', 'p_market', 'edge', 'settled_at', 'won', 'payout', 'pnl', 'sold_shares', 'sold_proceeds', 'sold_at'];
       const csv = [[...cols, 'model'].join(',')].concat(t.map(r => [...cols.map(c => r[c] ?? ''), JSON.stringify(models.name(r.profile))].join(','))).join('\n');
       res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${mode === 'live' ? 'live-trades' : 'paper-trades-round' + round.id}.csv"` });
       return res.end(csv);
@@ -410,6 +412,7 @@ const server = createServer(async (req, res) => {
       writeFileSync(cfgPath, JSON.stringify(next, null, 2));
       const wasRec = !!tape?.active, fileChanged = (cur.tapeFile || 'data/tape.sqlite') !== next.tapeFile || cur.tapeHz !== next.tapeHz;
       Object.assign(fileCfg, next); Object.assign(cfg5, next.fiveMin);   // engine settings apply at once; the rest at the next start
+      setUtcOffset(next.utcOffset);
       if (tape) tape.keepDays = next.keepTapeDays;
       if (next.recordTape && (!wasRec || fileChanged)) { recorder.stop(); recorder.start(); } else if (!next.recordTape && wasRec) recorder.stop();
       log('info', 'system', null, `Settings saved${restart.length ? ` – restart the app for: ${restart.join(', ')}` : ''}.`);

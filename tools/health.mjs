@@ -25,13 +25,13 @@ let btNote = null;
 if (job.tape && existsSync(job.tape)) {
   const want = {};
   for (const m of job.models) {
-    const c = cache.models[m.id], h = hash(m);
+    const c = cache.models[m.id], h = hash(m) + '|' + (job.utcOffset || 0);   // a new time zone redoes the backtest
     if (!c || c.hash !== h) { cache.models[m.id] = { hash: h, changedAt: c ? NOW : null, upto: 0, cand: [] }; }
     want[m.id] = Math.max(NOW - KEEP, (cache.models[m.id].upto || 0) - 7200);
   }
   const from = Math.floor(Math.min(...Object.values(want), NOW) / 300) * 300;
   const r = spawnSync(process.execPath, [join(ROOT, 'tools', 'backtest.mjs'), '-'], {
-    input: JSON.stringify({ models: job.models, tape: job.tape, db: job.db, from, candidates: true }), encoding: 'utf8', maxBuffer: 1 << 29, windowsHide: true });
+    input: JSON.stringify({ models: job.models, tape: job.tape, db: job.db, from, candidates: true, utcOffset: job.utcOffset || 0 }), encoding: 'utf8', maxBuffer: 1 << 29, windowsHide: true });
   const line = (r.stdout || '').trim().split('\n').pop();
   const res = r.status === 0 && line ? JSON.parse(line).result : null;
   if (!res) btNote = 'Backtest failed: ' + ((r.stderr || '').trim().split('\n').pop() || 'exit ' + r.status).slice(0, 200);
