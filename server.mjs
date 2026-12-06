@@ -198,7 +198,7 @@ function state() {
   return {
     t: now(), boot: BOOT, ui: uiVersion(), round: { id: round.id, name: round.name, started: round.started_at, startingBalance: round.starting_balance },
     feeds: { chainlink: chainlink.info(), binance: binance.info(), clob: clob.info(), books: { error: five.booksErr, polls: five.bookPolls }, engine: lag }, clock: pcClock.view(),
-    assets: five.view(), market: { activity: marketTable() }, results: results(), models: modelList(), account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(), phone: phoneView(), update: { ...updater.view(), notes: undefined },
+    assets: five.view(), market: { activity: marketTable() }, results: results(), models: modelList(), paperOff: cfg5.paperOff || [], account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(), phone: phoneView(), update: { ...updater.view(), notes: undefined },
   };
 }
 
@@ -427,6 +427,15 @@ const server = createServer(async (req, res) => {
     // ---- models
     if (req.method === 'GET' && p === '/api/models') return send(res, 200, { models: models.list, member: (models.remote || []).map(m => ({ id: m.id, name: m.name, color: m.color, enabled: m.enabled, locked: true })), signals: SIGNALS, sides: SIDES, ops: OPS, fns: FNS, math: MATH, coins: COINS, limits: LIMITS, blank: blankModel(models.list.length + 1) });
     if (req.method === 'POST' && p === '/api/models') { const m = models.upsert(await body(req)); statCache.at = 0; return send(res, 200, { ok: true, model: m }); }
+    // Models on Paper: the models ticked off here trade nothing on paper (Live has its own ticks under Live control).
+    if (req.method === 'POST' && p === '/api/paper-models') {
+      const b = await body(req), off = [...new Set((Array.isArray(b.off) ? b.off : []).map(String).filter(x => x && x.length <= 64))];
+      const cur = JSON.parse(readFileSync(cfgPath, 'utf8')); cur.fiveMin = { ...(cur.fiveMin || {}), paperOff: off };
+      writeFileSync(cfgPath, JSON.stringify(cur, null, 2)); cfg5.paperOff = off; fileCfg.fiveMin = { ...(fileCfg.fiveMin || {}), paperOff: off };
+      const on = modelList().filter(m => m.enabled && !off.includes(m.id)).map(m => m.name);
+      log('info', 'system', null, `Models on Paper saved: ${on.join(', ') || 'none'}`); statCache.at = 0;
+      return send(res, 200, { ok: true, paperOff: off });
+    }
     if (req.method === 'POST' && p === '/api/models/delete') { const { id } = await body(req); if (live.liveProfiles().includes(String(id))) return send(res, 400, { error: 'Switch the model off for Live first (Live → Live control → Models on Live)' }); models.remove(String(id)); statCache.at = 0; return send(res, 200, { ok: true }); }
     // ---- backtest
     if (req.method === 'GET' && p === '/api/backtest') return send(res, 200, { ...bt.view(), result: bt.result });

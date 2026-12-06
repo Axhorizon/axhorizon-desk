@@ -31,6 +31,7 @@ const mcol = id => MODELS().find(m => m.id === id)?.color || '#94a3b8';
 const mname = id => MODELS().find(m => m.id === id)?.name || 'Removed model';
 const mtag = id => `<span class="tag" style="color:${mcol(id)};border:1px solid ${mcol(id)}55">${esc(mname(id))}</span>`;
 const liveIds = () => S?.live?.liveProfiles || [];
+const paperOffIds = () => S?.paperOff || [];
 const typing = () => document.activeElement?.closest?.('input, select, textarea');
 
 // ---------------------------------------------------------------- pages
@@ -124,12 +125,12 @@ const kv = (k, v, c = '') => `<div class="kv"><b class="${c}">${v}</b><span>${k}
 function modelStrip() { if (PAGE === 'live') liveStrip(); else paperStrip(); }
 
 function paperStrip() {
-  const R = S.results?.models || {}, el = $('modelstrip'), on = MODELS().filter(m => m.enabled);
+  const R = S.results?.models || {}, el = $('modelstrip'), on = MODELS().filter(m => m.enabled && !paperOffIds().includes(m.id));
   el.className = 'livestrip paper';
   el.innerHTML = `<span class="ls-state">PAPER</span>` + kv('Round', esc(S.round?.name || '–')) +
     (on.length ? on.map(m => { const r = R[m.id] || {};
       return `<div class="ms"><i class="sw" style="background:${m.color}"></i><div><b>${esc(m.name)}</b>${modelStatus(m.status)}<div class="msv mono"><b>${usd(r.cash)}</b><span class="dim"> paper</span> · <span class="pl ${cls(r.pnl)}">${sgn(r.pnl)}</span> · <span class="dim">${r.trades || 0} trades</span></div></div></div>`; }).join('')
-      : '<span class="dim">No model switched on – build one on the Models page and switch it on.</span>') +
+      : `<span class="dim">${MODELS().some(m => m.enabled) ? 'No model on Paper – tick one under Paper money → Models on Paper.' : 'No model switched on – build one on the Models page and switch it on.'}</span>`) +
     `<span class="ls-note"></span>` + kv('All models P&amp;L (paper)', sgn(S.results?.all?.pnl ?? 0), cls(S.results?.all?.pnl));
 }
 
@@ -157,7 +158,7 @@ function liveStrip() {
 const sigState = p => !p ? '' : p.go ? 'go' : p.side ? 'w' : '';
 const modeLabel = m => m === 'live' ? 'LIVE' : m ? m[0].toUpperCase() + m.slice(1) : '–';
 // The models a market page is about: Paper = every switched-on model; Live = the ones ticked for Live.
-const pageModels = () => MODELS().filter(m => m.enabled && (PAGE !== 'live' || liveIds().includes(m.id)));
+const pageModels = () => MODELS().filter(m => m.enabled && (PAGE === 'live' ? liveIds().includes(m.id) : !paperOffIds().includes(m.id)));
 const HOWTO = {
   paper: 'Build models on the <b>Models</b> page and switch them on, then set coins to <b>Paper</b>: every switched-on model checks its rules on every coin many times a second and buys with paper money when all of them hold. <b>Watch</b> records a coin without trading. Start the recording on the <b>Backtest</b> page to test any model on the history. When a model is ready, put it on the <b>Live</b> page.',
   live: 'Tick the models for Live under <b>Live control</b>, set their stakes and limits, switch Live on and set coins to <b>LIVE</b>: the ticked models then buy with your own Polymarket account. The other switched-on models keep trading paper on the same coins – their results are on the Paper page. Live is always off after a restart.',
@@ -352,6 +353,10 @@ async function buildPaper() {
   $('rp-paper').innerHTML = `
     <section><h4>This round</h4>
       <table class="dt">${li('Round', esc(S.round.name))}${li('Started', tstr(S.round.started))}${li('Start balance per model', usd(S.round.startingBalance))}</table></section>
+    <section id="paperModels"><h4>Models on Paper</h4>
+      <div class="note">Tick the models that trade paper money. An unticked model buys nothing on paper; whether it trades real money is set separately under Live control → Models on Live.</div>
+      ${MODELS().map(m => `<div class="lpm"><label class="chk"><input type="checkbox" id="pp_${m.id}" ${paperOffIds().includes(m.id) ? '' : 'checked'} ${m.enabled ? '' : 'disabled title="Switch the model on first (Models page)"'}>${mtag(m.id)}${m.enabled ? '' : '<span class="dim">switched off</span>'}${liveIds().includes(m.id) ? '<span class="dim">on Live</span>' : ''}</label></div>`).join('')}
+      <div class="rowg"><button class="btn primary" id="paperModelsSave">Save models on Paper</button></div></section>
     <section><h4>Balance per model</h4>
       <div class="note">Every model has its own paper bankroll. Setting it by hand is booked as an adjustment; trades and results are not touched.</div>
       <table class="dt bal">${MODELS().map(m => `<tr><td>${mtag(m.id)}</td><td class="mono">${usd(S.results?.models?.[m.id]?.cash)}</td><td><input id="bal_${m.id}" type="number" min="0" step="1" placeholder="New $"></td><td><button class="btn" data-bal="${m.id}">Set</button></td></tr>`).join('')}</table></section>
@@ -377,6 +382,11 @@ async function buildPaper() {
     toast('New round started'); await loadState(); buildPaper();
   };
   D('paperSave').onclick = () => saveSets(D('paperSets'), 'Paper settings');
+  D('paperModelsSave').onclick = async () => {
+    const off = MODELS().filter(m => m.enabled ? !D('pp_' + m.id).checked : paperOffIds().includes(m.id)).map(m => m.id);
+    const r = await post('/api/paper-models', { off }); if (r.error) return toast(r.error);
+    toast('Models on Paper saved'); await loadState(); buildPaper();
+  };
 }
 
 // ---------------------------------------------------------------- Live page: Live control (side panel)

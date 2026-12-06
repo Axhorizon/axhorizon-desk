@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { evaluate, carry, validate, frameSource, lookback, restState, marketActivity, ASSETS, setUtcOffset } from '../lib/models.mjs';
 import { feePerShare } from '../lib/util.mjs';
+import { signs as peerSigns, peersSplit, addPoint } from '../lib/peers.mjs';
 
 // The job comes from a file, or from stdin when the path is '-' (Model health passes locked models that way, never via disk).
 const job = JSON.parse(readFileSync(process.argv[2] === '-' ? 0 : process.argv[2], 'utf8'));
@@ -95,6 +96,7 @@ const activityAt = start => { if (!actCache.has(start)) actCache.set(start, mark
 // Rows needed per round: the longest window start plus the longest look-back (inside the round), down to the last entry.
 const HI = Math.min(300, Math.max(...models.map(m => m.window.from + lookback(m)))) + 15, LO = Math.min(...models.map(m => Math.min(m.window.to - (m.order.carrySeconds || 0), m.exit?.on ? m.exit.to : 999))) - 2;
 const from = job.from || 0, to = job.to || 1e12;
+const NEED_PEERS = models.some(m => [...m.conditions, ...(m.anyOf || []).flat()].some(c => [c.a, c.b, c.vs].some(t => t?.signal === 'peersSplit')));
 const cand = Object.fromEntries(models.map(m => [m.id, []])), buf = new Map();   // start → Map(asset → rows)
 let markets = 0, rowsN = 0; const t0 = Date.now();
 // One coin's round as frames (rows with a book and no wait), with the spot 10 s earlier and the previous opening.
@@ -112,6 +114,11 @@ function frames(asset, start, rows) {
 function finish(start) {
   const byAsset = buf.get(start); buf.delete(start);
   const mk = Object.fromEntries([...byAsset].map(([asset, rows]) => [asset, frames(asset, start, rows)]));
+  if (NEED_PEERS) {   // Other coins split (lib/peers.mjs): signs of every coin this round, then the value on each frame
+    const sg = {};
+    for (const [asset, rows] of byAsset) { const b = new Float64Array(300).fill(NaN); for (const r of rows) addPoint(b, start, r.t, r.k, r.cl); sg[asset] = peerSigns(b); }
+    for (const [asset, x] of Object.entries(mk)) for (const d of x.frames) d.peersSplit = peersSplit(sg, asset, d.t - start);
+  }
   if (start < from || start >= to) return;
   for (const [asset, x] of Object.entries(mk)) {
     const outcome = outcomes.get(`${asset}-updown-5m-${start}`);
