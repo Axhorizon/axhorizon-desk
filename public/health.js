@@ -16,7 +16,7 @@
     exec: ['Execution', 'Price paid against the backtest on the same buys, and the share of orders Polymarket refused (missed).'],
     dd: ['Drawdown', 'Largest drop from a peak, against the backtest\'s drop over the same time at the same stake.'] };
   const WORD = { green: 'OK', yellow: 'Watch', red: 'Off track', grey: 'Too little data' };
-  const WHY = { miss: 'Order missed', stop: 'Daily stop / rest', limit: 'Live loss limit', off: 'Desk was not running', nosignal: 'No signal in the Desk', othermode: 'Bought in the other mode', other: 'Other' };
+  const WHY = { miss: 'Order missed', stop: 'Daily stop / rest', limit: 'Live loss limit', cap: 'Max buys per round', off: 'Desk was not running', nosignal: 'No signal in the Desk', othermode: 'Bought in the other mode', other: 'Other' };
   let D = null, win = st.get('hlWin') || 'd7', timer = null;
   const MODELS = () => window.__deskModels?.() || [];
   const mm = id => MODELS().find(m => m.id === id) || { name: 'Removed model', color: '#94a3b8' };

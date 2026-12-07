@@ -91,7 +91,7 @@
           <div class="note">Any time inside the sell window after the buy: the first moment our side's best bid is at or below the price, the open paper buy is sold into the bids (what does not sell settles as usual). 4:59 to 0:05 = any time in the round. Live buys are not sold.</div></div>
         <div class="card"><h5>5 · Risk</h5>
           <div class="rowg"><label>Daily stop $ (0 = off)<input id="rStop" type="number" min="0" step="1" value="${m.risk.dailyStopUsd}"></label><label>Max buys a day (0 = off)<input id="rMax" type="number" min="0" step="1" value="${m.risk.maxBuysPerDay}"></label></div>
-          <div class="rowg"><label>Rest after the stop, hours (0 = until midnight)<input id="rRest" type="number" min="0" max="72" step="1" value="${m.risk.restHours || 0}"></label><label></label></div>
+          <div class="rowg"><label>Rest after the stop, hours (0 = until midnight)<input id="rRest" type="number" min="0" max="72" step="1" value="${m.risk.restHours || 0}"></label><label>Max buys per round (0 = off)<input id="rRound" type="number" min="0" max="7" step="1" value="${m.risk.maxBuysPerRound || 0}" title="How many coins the model may buy in one 5-minute round. The first coins to give a signal get the slots."></label></div>
           <div class="note">Daily stop: no new buys once today's settled result is at or below minus this amount (Stockholm day). It is set at the model's stake; in Live it follows your Live stake with the same ratio (e.g. 20 $ at a 7 $ stake → 22.86 $ at 8 $). One buy per market and model, always. With a rest set, the model stops for that many hours from the moment the stop is reached (even past midnight), then counts from 0 again; the count also restarts at midnight.</div></div>
       </div>`;
   }
@@ -172,7 +172,7 @@
     cur.anyOf = (cur.anyOf || []).map((g, gi) => blocks.filter(el => el.dataset.path.startsWith('g.' + gi + '.')).map(readBlock));
     cur.order = { stake: +$('oStake').value, maxPrice: +$('oMax').value, extraCents: +$('oExtra').value, confirmSeconds: +$('oConf').value, carrySeconds: +$('eCarry').value, fillShare: +$('oFill').value / 100, minSpend: +$('oMin').value, maxLimit: $('oMaxLim').value === '' ? null : +$('oMaxLim').value };
     cur.exit = { on: $('xOn').checked, from: toSec($('xFrom').value), to: toSec($('xTo').value), maxBid: +$('xBid').value, share: +$('xShare').value / 100 };
-    cur.risk = { dailyStopUsd: +$('rStop').value, maxBuysPerDay: +$('rMax').value, restHours: +$('rRest').value };
+    cur.risk = { dailyStopUsd: +$('rStop').value, maxBuysPerDay: +$('rMax').value, restHours: +$('rRest').value, maxBuysPerRound: +$('rRound').value };
   }
   const markDirty = () => { dirty = true; const b = $('eSave'); if (b) b.textContent = 'Save changes ●'; };
   async function save() {

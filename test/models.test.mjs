@@ -128,6 +128,21 @@ ok(threw, 'settings: out-of-range values are refused');
   ok(!carry(ch4, 'k', { ...late, side: 'Down' }).go, 'follow-on: a side flip ends it');
 }
 
+// ---- max buys per round (risk.maxBuysPerRound, 1.1.8)
+{
+  const { FiveMinEngine } = await import('../lib/fivemin.mjs');
+  ok(validate(m).risk.maxBuysPerRound === 0 && validate({ ...m, risk: { maxBuysPerRound: 2 } }).risk.maxBuysPerRound === 2, 'max per round: 0 by default, saved with the model');
+  let bad = null; try { validate({ ...m, risk: { maxBuysPerRound: 8 } }); } catch (e) { bad = e; } ok(bad, 'max per round: above 7 is refused');
+  const counts = { live: 1, paper: 2 };
+  const fake = { store: { one: (sql) => ({ n: sql.includes("mode='live'") ? counts.live : counts.paper }) }, inflight: new Map([['x:live:600', 1]]) };
+  fake.roundBuys = FiveMinEngine.prototype.roundBuys;
+  const cap = FiveMinEngine.prototype.roundCap, m2 = validate({ ...m, id: 'x', risk: { maxBuysPerRound: 2 } });
+  ok(cap.call(fake, m2, 1, 'live', 600) === 'Max 2 buys this round reached', 'max per round: a recorded buy + one in flight fill the 2 slots');
+  ok(cap.call(fake, m2, 1, 'live', 900) === null, 'max per round: another round starts empty');
+  ok(cap.call(fake, m2, 1, 'paper', 600) === 'Max 2 buys this round reached' && cap.call(fake, { ...m2, risk: { maxBuysPerRound: 3 } }, 1, 'paper', 600) === null, 'max per round: paper counts its own buys');
+  ok(cap.call(fake, validate({ ...m, id: 'x' }), 1, 'live', 600) === null, 'max per round: 0 = off');
+}
+
 // ---- daily stop follows the Live stake with the same ratio
 {
   const { FiveMinEngine } = await import('../lib/fivemin.mjs');
@@ -277,6 +292,16 @@ ok(threw, 'settings: out-of-range values are refused');
   ok(marketActivity(get, ['a', 'b'], S, 36) === marketActivity(get, ['a', 'b'], S), 'marketActivity: 36 rounds is the default');
   const sparse = (x, s) => s > S - 300 * 10 ? get(x, s) : null;
   ok(marketActivity(sparse, ['a', 'b'], S, 36) == null, 'marketActivity: null with less than 60 % of the moves');
+  // only moves whose both openings lie before S (8 Dec 2026): round S's own opening never counts, so normal start,
+  // restart mid-round and the backtest all give the same value
+  const noS = (x, s) => s >= S ? null : get(x, s), jump = (x, s) => s === S ? 999 : get(x, s);
+  ok(marketActivity(noS, ['a', 'b'], S) === v && marketActivity(jump, ['a', 'b'], S) === v, 'marketActivity: the opening at S (known or not, any value) never changes it');
+  let sum = 0, cnt = 0; for (let i = 2; i <= 36; i++) for (const x of ['a', 'b']) { sum += Math.abs(get(x, S - 300 * (i - 1)) / get(x, S - 300 * i) - 1) * 1e4; cnt++; }
+  ok(cnt === 70 && Math.abs(v - sum / cnt) < 1e-9, 'marketActivity: 36 rounds = the 35 moves per coin that ended before S');
+  const gap = (x, s) => x === 'a' && s === S - 600 ? null : get(x, s);
+  ok(marketActivity(gap, ['a', 'b'], S) != null && marketActivity(gap, ['a', 'b'], S) !== v, 'marketActivity: a missing opening drops only its own moves');
+  const edge = n => (x, s) => s > S - 300 * n ? get(x, s) : null;   // 60 % of 36 rounds × 2 coins = 43.2 moves
+  ok(marketActivity(edge(23), ['a', 'b'], S) == null && marketActivity(edge(24), ['a', 'b'], S) != null, 'marketActivity: 21 moves per coin (42) is too few, 22 (44) is enough');
   const sv = signalValues({ remaining: 200, activity3h: 18.5 }, 'Up', 0.07);
   ok(sv.activity3h === 18.5 && signalValues({ remaining: 200 }, 'Down', 0.07).activity3h === null, 'signalValues: activity3h is the same for both sides, null when unknown');
 }

@@ -161,6 +161,7 @@ for (const m of models) {
       stopped = !!restState(rows, m.risk.dailyStopUsd, m.risk.restHours, x.t).until;
     } else stopped = m.risk.dailyStopUsd && settled <= -m.risk.dailyStopUsd + 1e-9;
     if (stopped || (m.risk.maxBuysPerDay && done.length >= m.risk.maxBuysPerDay)) { r.skipped++; continue; }
+    if (m.risk.maxBuysPerRound && taken.filter(y => y.start === x.start).length >= m.risk.maxBuysPerRound) { r.skipped++; continue; }   // first coins in time get the slots, as live
     taken.push(x); r.n++; r.lost += x.won ? 0 : 1; r.pnl += x.pnl;
   }
   const n = taken.length, wins = taken.filter(x => x.won).length, cost = taken.reduce((s, x) => s + x.cost, 0), pnl = taken.reduce((s, x) => s + x.pnl, 0);

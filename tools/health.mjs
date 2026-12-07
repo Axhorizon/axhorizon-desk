@@ -88,6 +88,7 @@ function analyse(m, mode) {
       if (m.risk.restHours > 0) { if (restState(done.filter(y => y.t >= x.t - (m.risk.restHours + 50) * 3600).map(y => ({ opened_at: y.t, settled_at: y.st, pnl: y.pnl })), stop, m.risk.restHours, x.t).until) return 'stop'; }
       else { const ds = stockholmDayStart(x.t); if (done.filter(y => y.t >= ds).reduce((s, y) => s + y.pnl, 0) <= -stop + 1e-9) return 'stop'; }
     }
+    if (m.risk?.maxBuysPerRound && live.filter(y => y.start === x.start && y.t < x.t).length >= m.risk.maxBuysPerRound) return 'cap';
     if (lossLimit) { const u = Math.floor(x.t / 86400) * 86400; if (-Math.min(0, done.filter(y => y.st >= u).reduce((s, y) => s + y.pnl, 0)) >= lossLimit) return 'limit'; }
     const d = DEC.get(slug + '|' + m.id);
     if (d === 'bought' && TR.some(t => t.mode !== mode && t.profile === m.id && t.slug === slug)) return 'othermode';
