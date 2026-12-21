@@ -14,16 +14,18 @@ import { Tape } from './lib/tape.mjs';
 import { RedundantBooks } from './lib/clobws.mjs';
 import { LiveBroker } from './lib/live.mjs';
 import { SETTINGS, applySettings } from './lib/settings.mjs';
+import { PriceEstimator } from './lib/estimate.mjs';
 import { ModelBook, SIGNALS, SIDES, OPS, FNS, MATH, COINS, LIMITS, blankModel, validate, setUtcOffset } from './lib/models.mjs';
 import * as pm from './lib/polymarket.mjs';
 import { stats, equity } from './lib/analysis.mjs';
-import { now, errText } from './lib/util.mjs';
+import { now, errText, getJson, BINANCE } from './lib/util.mjs';
 import { DEFAULTS } from './lib/defaults.mjs';
 import { startPhone } from './lib/phone.mjs';
 import { Tunnel } from './lib/tunnel.mjs';
 import { Relay } from './lib/relay.mjs';
 import { saveSecret, loadSecret, dropSecret } from './lib/secret.mjs';
 import { ClockWatch } from './lib/clock.mjs';
+import { WakeFeed } from './lib/wake.mjs';
 import { Updater, appVersion } from './lib/updater.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -57,6 +59,8 @@ function log(level, bot, asset, message, data) {
 const models = new ModelBook(join(HOME, 'data', 'models.json'), { log });
 // Chainlink prices need Polymarket API credentials: those of the signer process's price-only key (see live_worker.py).
 const chainlink = new ChainlinkFeed({ getAuth: refresh => live.priceAuth(refresh) }), binance = new BinanceFeed(), clob = new RedundantBooks();
+// The desk's own price while Chainlink's stream is missing (no key): Binance, corrected by Polymarket's opening price every round.
+const estimator = new PriceEstimator({ chainlink, binance, fetchOpening: async (a, start) => (await pm.event(`${a}-updown-5m-${start}`, true))?.eventMetadata?.priceToBeat ?? null, enabled: () => cfg5.freePrice !== false, log: m => log('warn', 'system', null, m) });
 for (const f of [chainlink, binance, clob]) f.on('log', m => log('warn', 'system', null, m));
 // PC clock vs exchange time (a wrong Windows clock makes every price look stale). AXH_TEST_CLOCK_SKEW_SEC only fakes a
 // wrong clock for testing the warning.
@@ -67,7 +71,10 @@ const live = new LiveBroker({ root: ROOT, home: HOME, store, log, models });
 // Market recording: started and stopped by the user (Backtest page → Recording); records every coin on
 // Watch, Paper or LIVE (coins on Off are not recorded). On at start if it was on when the app closed.
 let tape = null;
-const five = new FiveMinEngine({ store, chainlink, binance, clob, models, live, cfg: cfg5, log, getRound, tape: null });
+// Market wake-up per hour (Binance 1-minute bars of all coins), kept in data/wake-hours.json for live and the backtest.
+const wake = new WakeFeed({ file: join(HOME, 'data', 'wake-hours.json'), getJson, host: BINANCE, log: m => log('warn', 'system', null, m) });
+wake.start();
+const five = new FiveMinEngine({ store, chainlink, binance, clob, models, live, cfg: cfg5, log, getRound, tape: null, wake, estimator });
 function saveCfg(patch) { const cur = JSON.parse(readFileSync(cfgPath, 'utf8')); writeFileSync(cfgPath, JSON.stringify(Object.assign(cur, patch), null, 2)); Object.assign(fileCfg, patch); }
 const recorder = {
   start() {
@@ -150,7 +157,7 @@ async function settleLoop() {
     try {
       for (const mk of store.unresolvedMarkets(now() - 20).slice(0, 25)) {
         if (mk.kind !== '5m') continue;
-        const ev = await pm.event(mk.slug); const m = ev?.markets?.[0];
+        const ev = await pm.event(mk.slug, true); const m = ev?.markets?.[0];
         const outcome = pm.resolution(m);
         if (ev?.eventMetadata?.priceToBeat) store.setPriceToBeat(mk.slug, ev.eventMetadata.priceToBeat);
         if (outcome) store.resolveMarket(mk.slug, outcome, ev.eventMetadata?.finalPrice, ev.eventMetadata?.priceToBeat);
@@ -197,7 +204,7 @@ const modelStatus = m => { try { return five.status(m); } catch { return null; }
 function state() {
   return {
     t: now(), boot: BOOT, ui: uiVersion(), round: { id: round.id, name: round.name, started: round.started_at, startingBalance: round.starting_balance },
-    feeds: { chainlink: chainlink.info(), binance: binance.info(), clob: clob.info(), books: { error: five.booksErr, polls: five.bookPolls }, engine: lag }, clock: pcClock.view(),
+    feeds: { chainlink: { ...chainlink.info(), own: estimator.info() }, binance: binance.info(), clob: clob.info(), wake: wake.view(), books: { error: five.booksErr, polls: five.bookPolls }, engine: lag }, clock: pcClock.view(),
     assets: five.view(), market: { activity: marketTable() }, results: results(), models: modelList(), paperOff: cfg5.paperOff || [], account: account.view(), backtest: bt.view(), live: live.view(), recording: recorder.view(), phone: phoneView(), update: { ...updater.view(), notes: undefined },
   };
 }
@@ -379,6 +386,7 @@ const server = createServer(async (req, res) => {
       const sp = url.searchParams;
       return send(res, 200, store.events({ asset: sp.get('asset'), level: sp.get('level'), q: sp.get('q'), before: Number(sp.get('before')) || null, limit: 300 }));
     }
+    if (req.method === 'GET' && p === '/api/price') return send(res, 200, five.head(url.searchParams.get('asset') || 'btc'));
     if (req.method === 'GET' && p === '/api/chart') return send(res, 200, five.chart(url.searchParams.get('asset') || 'btc', url.searchParams.get('range') || 'round', round.id));
     if (req.method === 'GET' && p === '/api/config') return send(res, 200, { round: { ...round }, fiveMin: cfg5, rounds: store.rounds(), tape: { record: fileCfg.recordTape !== false, hz: fileCfg.tapeHz, keepDays: fileCfg.keepTapeDays, backtestTape: fileCfg.backtestTape } });
     if (req.method === 'GET' && p === '/api/export.csv') {

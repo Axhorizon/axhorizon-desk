@@ -68,5 +68,14 @@ window.AXChart = (() => {
       tip.style.left = Math.min(hover + 12, W - 170) + 'px'; tip.style.top = '14px';
     } else tip.style.display = 'none';
   }
-  return { draw, px, sgn, pc, cls, hhmm };
+  // Puts the newest price (/api/price) at the end of both lines. d: /api/chart data. Returns false when d belongs to another round or coin.
+  function head(d, h) {
+    if (!d?.price || !h || h.error || h.asset !== d.asset || h.start !== d.start) return false;
+    if (h.k != null) d.k = h.k; if (h.t == null) return true;
+    const put = (a, v) => { if (!a || v == null) return; if (a.length && a[a.length - 1][2]) a.pop(); if (!a.length || h.t > a[a.length - 1][0]) a.push([h.t, v, 1]); };
+    put(d.price, h.tw); put(d.spot, h.spot);
+    if (d.to !== d.expiry) { const w = d.to - d.from; d.to = h.now; d.from = h.now - w; }
+    return true;
+  }
+  return { draw, head, px, sgn, pc, cls, hhmm };
 })();

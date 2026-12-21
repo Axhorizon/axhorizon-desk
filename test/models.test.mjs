@@ -60,13 +60,13 @@ ok(book.list.length === 1 && JSON.parse(readFileSync(join(dir, 'models.json'), '
 
 // ---- backtest on a synthetic recording: one Up market that wins, one Down market the model skips
 const tp = join(dir, 'tape.sqlite'), db = join(dir, 'desk.sqlite');
-const T = new DatabaseSync(tp);
+const T = new DatabaseSync(tp); T.exec('PRAGMA synchronous=OFF');
 T.exec('CREATE TABLE tape(t REAL, asset TEXT, start INTEGER, rem REAL, k REAL, ksrc TEXT, cl REAL, cl_age REAL, bin REAL, mom_bps REAL, mom_z REAL, sigma REAL, p_up REAL, mid_up REAL, bid_up REAL, ask_up REAL, bid_dn REAL, ask_dn REAL, rate REAL, tick REAL, book TEXT, wait TEXT)');
 const ins = T.prepare('INSERT INTO tape VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
 const B = JSON.stringify({ ua: [[0.87, 600]], ub: [[0.86, 600]], da: [[0.14, 400]], db: [[0.12, 400]] });
 for (const [start, cl] of [[1000200, 100.2], [1000500, 100.05]]) for (let rem = 215; rem >= 170; rem -= 0.5)
   ins.run(start + 300 - rem, 'btc', start, rem, 100, 'official', cl, 1, null, 3, 1, 1e-4, 0.9, 0.86, 0.86, 0.87, 0.12, 0.14, 0.07, 0.01, B, null);
-const Dd = new DatabaseSync(db);
+const Dd = new DatabaseSync(db); Dd.exec('PRAGMA synchronous=OFF');
 Dd.exec("CREATE TABLE markets(slug TEXT PRIMARY KEY, asset TEXT, kind TEXT, start REAL, expiry REAL, condition TEXT, price_to_beat REAL, final_price REAL, own_opening REAL, outcome TEXT, resolved_at REAL)");
 Dd.prepare("INSERT INTO markets(slug, asset, kind, start, expiry, outcome) VALUES (?,?,?,?,?,?)").run('btc-updown-5m-1000200', 'btc', '5m', 1000200, 1000500, 'Up');
 Dd.prepare("INSERT INTO markets(slug, asset, kind, start, expiry, outcome) VALUES (?,?,?,?,?,?)").run('btc-updown-5m-1000500', 'btc', '5m', 1000500, 1000800, 'Down');
@@ -259,7 +259,7 @@ ok(threw, 'settings: out-of-range values are refused');
 // ---- backtest with look-backs and another coin: buy BTC Up only when ETH also rose over the last 20 s
 {
   const tp2 = join(dir, 'tape2.sqlite'), db2 = join(dir, 'desk2.sqlite');
-  const T2 = new DatabaseSync(tp2);
+  const T2 = new DatabaseSync(tp2); T2.exec('PRAGMA synchronous=OFF');
   T2.exec('CREATE TABLE tape(t REAL, asset TEXT, start INTEGER, rem REAL, k REAL, ksrc TEXT, cl REAL, cl_age REAL, bin REAL, mom_bps REAL, mom_z REAL, sigma REAL, p_up REAL, mid_up REAL, bid_up REAL, ask_up REAL, bid_dn REAL, ask_dn REAL, rate REAL, tick REAL, book TEXT, wait TEXT)');
   const ins2 = T2.prepare('INSERT INTO tape VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
   // round 1: ETH climbs (BTC buys), round 2: ETH falls (BTC skips)
@@ -268,7 +268,7 @@ ok(threw, 'settings: out-of-range values are refused');
     ins2.run(t, 'btc', start, rem, 100, 'official', 100.2, 1, null, 3, 1, 1e-4, 0.9, 0.86, 0.86, 0.87, 0.12, 0.14, 0.07, 0.01, B, null);
     ins2.run(t, 'eth', start, rem, 100, 'official', 100 * (1 + ethSlope * i / 1e4), 1, null, 0, 0, 1e-4, 0.5, 0.5, 0.49, 0.51, 0.49, 0.51, 0.07, 0.01, B, null);
   }
-  const D2 = new DatabaseSync(db2);
+  const D2 = new DatabaseSync(db2); D2.exec('PRAGMA synchronous=OFF');
   D2.exec("CREATE TABLE markets(slug TEXT PRIMARY KEY, asset TEXT, kind TEXT, start REAL, expiry REAL, condition TEXT, price_to_beat REAL, final_price REAL, own_opening REAL, outcome TEXT, resolved_at REAL)");
   for (const [st0, o] of [[2000100, 'Up'], [2000400, 'Up']]) for (const a of ['btc', 'eth']) D2.prepare("INSERT INTO markets(slug, asset, kind, start, expiry, outcome) VALUES (?,?,?,?,?,?)").run(`${a}-updown-5m-${st0}`, a, '5m', st0, st0 + 300, o);
   T2.close(); D2.close();
@@ -353,7 +353,7 @@ ok(threw, 'settings: out-of-range values are refused');
   const i3 = T3.prepare('INSERT INTO tape VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
   const start = 3000000, Bin = JSON.stringify({ ua: [[0.60, 600]], ub: [[0.59, 600]], da: [[0.42, 400]], db: [[0.40, 400]] }), Bout = JSON.stringify({ ua: [[0.17, 600]], ub: [[0.15, 1000]], da: [[0.86, 400]], db: [[0.84, 400]] });
   for (let rem = 215; rem >= 40; rem -= 0.5) { const late = rem <= 75; i3.run(start + 300 - rem, 'btc', start, rem, 100, 'official', late ? 99.9 : 100.2, 1, null, 3, 1, 1e-4, 0.6, late ? 0.16 : 0.595, late ? 0.15 : 0.59, late ? 0.17 : 0.6, late ? 0.84 : 0.4, late ? 0.86 : 0.42, 0.07, 0.01, late ? Bout : Bin, null); }
-  const D3 = new DatabaseSync(db3);
+  const D3 = new DatabaseSync(db3); D3.exec('PRAGMA synchronous=OFF');
   D3.exec("CREATE TABLE markets(slug TEXT PRIMARY KEY, asset TEXT, kind TEXT, start REAL, expiry REAL, condition TEXT, price_to_beat REAL, final_price REAL, own_opening REAL, outcome TEXT, resolved_at REAL)");
   D3.prepare("INSERT INTO markets(slug, asset, kind, start, expiry, outcome) VALUES (?,?,?,?,?,?)").run('btc-updown-5m-' + start, 'btc', '5m', start, start + 300, 'Down');
   T3.close(); D3.close();

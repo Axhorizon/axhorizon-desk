@@ -37,7 +37,7 @@
 <div class="cwtop"><div class="cwcoins" id="coins"></div>
   <div class="cwrange" id="range"><button data-r="round" class="on">Round</button><button data-r="900">15 min</button><button data-r="1800">30 min</button></div></div>
 <div class="cwfig" id="fig"></div>
-<div class="legendrow" id="legend"><i class="lg tw"></i>TWAP 60 s (settles) <i class="lg sp"></i>Chainlink spot <i class="lg ptb"></i>Price to beat <i class="lg up"></i>Market Up % <i class="lg mdl"></i>Desk model Up %</div>
+<div class="legendrow" id="legend"><i class="lg tw"></i>TWAP 60 s (settles) <i class="lg sp"></i>Spot price <i class="lg ptb"></i>Price to beat <i class="lg up"></i>Market Up % <i class="lg mdl"></i>Desk model Up %</div>
 <div class="cwchart"><canvas id="chart"></canvas><div class="tip mono" id="tip"></div></div>
 <script src="chartdraw.js"></script>
 <script>
@@ -67,7 +67,10 @@
       <div class="w2"><span class="l">Round</span><b>${d?.start ? hhmm(d.start).slice(0, 5) + '–' + hhmm(d.expiry).slice(0, 5) : '–'}</b></div>`;
   }
   const draw = () => AXChart.draw($('chart'), CH, hover, $('tip'), mcol);
-  async function loadChart() { try { CH = await get(`/api/chart?asset=${coin}&range=${range}`); } catch {} fig(); draw(); }
+  let HEAD = null;
+  async function loadChart() { try { CH = await get(`/api/chart?asset=${coin}&range=${range}`); AXChart.head(CH, HEAD); } catch {} fig(); draw(); }
+  // The newest point in between, four times a second.
+  async function live() { if (!document.hidden) try { HEAD = await get('/api/price?asset=' + coin); if (HEAD.asset === coin && AXChart.head(CH, HEAD)) { fig(); draw(); } } catch {} setTimeout(live, 250); }
   async function loadState() { try { S = await get('/api/state'); } catch {} coins(); fig(); }
   const pick = c => { coin = c; CH = null; coins(); loadChart(); };
   $('coins').onclick = e => { const b = e.target.closest('button'); if (b) pick(b.dataset.c); };
@@ -76,7 +79,7 @@
   $('chart').addEventListener('mousemove', e => { hover = e.offsetX; draw(); });
   $('chart').addEventListener('mouseleave', () => { hover = null; draw(); });
   addEventListener('resize', draw);
-  loadState(); loadChart();
+  loadState(); loadChart(); live();
   setInterval(loadChart, 1000); setInterval(loadState, 2000);
 })();
 </script>

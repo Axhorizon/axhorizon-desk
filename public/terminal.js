@@ -90,7 +90,8 @@ function topBar() {
   const f = S.feeds || {}, ch = [];
   const age = Math.max(...Object.values(f.chainlink?.ages || { x: Infinity }).map(v => v == null ? Infinity : v));   // no price yet = no data, not 0 s
   const cl = f.chainlink || {};
-  if (cl.needsKey) ch.push(chip('Chainlink', 'needs key', 'bad', 'Polymarket now requires a Chainlink API key – Live → Live control → Wallet and signer → Chainlink API key'));
+  if (cl.own?.active?.length) ch.push(chip('Price', 'own TWAP', '', 'Chainlink\'s own stream needs an API key of your own, so the desk works out the price itself: Binance every second, corrected each round by Polymarket\'s opening price, averaged over 60 s' + (cl.own.accuracy ? `. Last hour: ${cl.own.accuracy.bps.toFixed(1)} bps from the official price in the middle round (${cl.own.accuracy.rounds} rounds)` : '')));
+  else if (cl.needsKey) ch.push(chip('Chainlink', 'needs key', 'bad', 'Polymarket now requires a Chainlink API key – Live → Live control → Wallet and signer → Chainlink API key'));
   else ch.push(chip('Chainlink', Number.isFinite(age) && age < 1e5 ? `${age.toFixed(1)} s` : 'no data', !(age <= 8) ? 'bad' : age > 5 ? 'warn' : '', cl.authError ? 'No Polymarket API key for the price stream: ' + cl.authError : 'Age of the newest Chainlink price'));
   ch.push(chip('Binance', f.binance?.status || '–', f.binance?.status === 'live' ? '' : 'bad'));
   const pcl = S.clock; if (pcl?.off) ch.unshift(chip('PC clock', `${pcl.offset > 0 ? '+' : ''}${pcl.offset.toFixed(1)} s`, 'bad', `Your PC clock is ${Math.abs(pcl.offset).toFixed(1)} s ${pcl.offset > 0 ? 'ahead' : 'behind'} – Windows Settings → Time & language → Date & time → Sync now`));
@@ -420,8 +421,8 @@ function buildLive() {
       <label class="chk"><input type="checkbox" id="dRemember"> Remember on this PC (unlocks by itself at start; Live stays off)</label>
       <div id="dSaved"></div>
       <div class="note" id="dSdkNote"></div>
-      <h5>Chainlink API key <span class="dim">(only if the Chainlink chip says "needs key")</span></h5>
-      <div class="note">Chainlink prices come through Polymarket. If Polymarket starts to require your own Chainlink key: create "Data Streams" credentials at app.chain.link and paste the value called Username. Saved encrypted for your Windows account.</div>
+      <h5>Chainlink API key <span class="dim">(optional)</span></h5>
+      <div class="note">Not needed: without a key the desk works out the price itself from Binance and Polymarket's opening prices. If you have a key ("Data Streams" credentials at app.chain.link), paste the value called Username and the desk uses Chainlink's own stream. Saved encrypted for your Windows account.</div>
       <div class="rowg"><input id="dCl" type="password" autocomplete="off" placeholder="Paste the Chainlink API key"><button class="btn" id="dClSave">Save</button><button class="btn" id="dClDel">Remove</button></div>
       <div id="dClState" class="note"></div></section>
     <section id="sec-phone"><h4>Phone link</h4><div id="phBox"></div></section>`;
@@ -713,7 +714,7 @@ trChips();
 
 // ---------------------------------------------------------------- chart (TWAP, spot, price to beat, Up % pane)
 function legend() {
-  $('legend').innerHTML = '<i class="lg tw"></i>TWAP 60 s (settles) <i class="lg sp"></i>Chainlink spot <i class="lg ptb"></i>Price to beat <i class="lg up"></i>Market Up % <i class="lg mdl"></i>Desk model Up %' +
+  $('legend').innerHTML = '<i class="lg tw"></i>TWAP 60 s (settles) <i class="lg sp"></i>Spot price <i class="lg ptb"></i>Price to beat <i class="lg up"></i>Market Up % <i class="lg mdl"></i>Desk model Up %' +
     ' <span style="margin-left:auto">shaded: your models\' windows</span>';
 }
 legend();
@@ -784,7 +785,13 @@ async function loadState() {
     BOOT = S.boot; UI = S.ui; render();
   } catch {}
 }
-async function loadChart() { if (!market() && CH) return; try { CH = await get(`/api/chart?asset=${sel}&range=round`); chartTitle(); drawChart(); } catch {} }
+// The chart moves four times a second: /api/chart gives the whole line every second, /api/price the newest point in between.
+let HEAD = null;
+async function liveChart() {
+  if (S && market() && !document.hidden) try { HEAD = await get('/api/price?asset=' + sel); if (HEAD.asset === sel) { if (AXChart.head(CH, HEAD)) drawChart(); else await loadChart(); } } catch {}
+  setTimeout(liveChart, 250);
+}
+async function loadChart() { if (!market() && CH) return; try { CH = await get(`/api/chart?asset=${sel}&range=round`); AXChart.head(CH, HEAD); chartTitle(); drawChart(); } catch {} }
 async function loadFills() {
   try { const [p, l] = await Promise.all([get('/api/trades'), get('/api/trades?mode=live')]); FILLS = [...(p.trades || []), ...(l.trades || [])].sort((a, b) => b.opened_at - a.opened_at); } catch {}
   if (S && market() && rpTab[PAGE] === 'fills') right();
@@ -810,7 +817,7 @@ let chartWins = 0;
 $('chartWin').onclick = () => { chartWins++; window.open('chart.html?asset=' + sel, 'axchart' + Date.now() + chartWins, 'width=1100,height=680'); };
 
 (async () => {
-  await loadState(); await loadSlow(); showPage(PAGE); loadChart();
+  await loadState(); await loadSlow(); showPage(PAGE); loadChart(); liveChart();
   setInterval(loadState, 1000); setInterval(loadChart, 1000); setInterval(loadSlow, 5000);
 })();
 window.__termOk = true;

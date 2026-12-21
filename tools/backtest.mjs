@@ -6,6 +6,8 @@
 // {"progress":…} while running and {"result":…} at the end. Reads one sequential pass of the tape.
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { loadWakeHours, wakeLookup } from '../lib/wake.mjs';
 import { evaluate, carry, validate, frameSource, lookback, restState, marketActivity, ASSETS, setUtcOffset } from '../lib/models.mjs';
 import { feePerShare } from '../lib/util.mjs';
 import { signs as peerSigns, peersSplit, addPoint } from '../lib/peers.mjs';
@@ -96,6 +98,8 @@ const activityAt = start => { if (!actCache.has(start)) actCache.set(start, mark
 // Rows needed per round: the longest window start plus the longest look-back (inside the round), down to the last entry.
 const HI = Math.min(300, Math.max(...models.map(m => m.window.from + lookback(m)))) + 15, LO = Math.min(...models.map(m => Math.min(m.window.to - (m.order.carrySeconds || 0), m.exit?.on ? m.exit.to : 999))) - 2;
 const from = job.from || 0, to = job.to || 1e12;
+// Market wake-up per UTC hour (lib/wake.mjs): the history the live desk keeps in data/wake-hours.json next to the database.
+const wakeAt = wakeLookup(loadWakeHours(job.wakeFile || join(dirname(job.db), 'wake-hours.json')));
 const NEED_PEERS = models.some(m => [...m.conditions, ...(m.anyOf || []).flat()].some(c => [c.a, c.b, c.vs].some(t => t?.signal === 'peersSplit')));
 const cand = Object.fromEntries(models.map(m => [m.id, []])), buf = new Map();   // start → Map(asset → rows)
 let markets = 0, rowsN = 0; const t0 = Date.now();
@@ -105,7 +109,7 @@ function frames(asset, start, rows) {
   const prevK = kMap.get(asset + '|' + (start - 300)) ?? null, out = [];
   for (const r of rows) { if (r.k && !kMap.has(asset + '|' + start)) kMap.set(asset + '|' + start, r.k); }
   const act = activityAt(start);
-  for (const r of rows) { if (r.wait || !r.book) continue; const d = snap(r); d.rate = r.rate; d.prevK = prevK; d.btcMove12h = btcMove12h(r.t); d.activity3h = act; out.push(d); }
+  for (const r of rows) { if (r.wait || !r.book) continue; const d = snap(r); d.rate = r.rate; d.prevK = prevK; d.btcMove12h = btcMove12h(r.t); d.activity3h = act; d.wakeIndex = wakeAt(r.t); out.push(d); }
   for (let i = 0, j = 0; i < out.length; i++) { const want = out[i].t - 10; while (j + 1 < i && out[j + 1].t <= want) j++; out[i].cl10 = out[j] && out[j].t <= want && want - out[j].t < 2 ? out[j].cl : null; }
   return { frames: out, rate: rows[0]?.rate ?? 0.07, tick: rows[0]?.tick ?? 0.01, n: rows.length,
     idx(t) { let lo = 0, hi = out.length - 1, best = -1; while (lo <= hi) { const k = (lo + hi) >> 1; if (out[k].t <= t + 1e-9) { best = k; lo = k + 1; } else hi = k - 1; } return best; } };
